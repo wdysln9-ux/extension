@@ -13,10 +13,17 @@ class Ylnime : MainAPI() {
     override val hasQuickSearch = true
     override val instantLinkLoading = true
     override val hasDownloadSupport = true
+
+    // YLnime responses can be slow; give its page requests a longer window.
+    override val getMainPageTimeoutMs = 60_000L
+    override val searchTimeoutMs = 60_000L
+    override val quickSearchTimeoutMs = 60_000L
+    override val loadTimeoutMs = 60_000L
+    override val loadLinksTimeoutMs = 120_000L
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
 
     override val mainPage = mainPageOf(
-        "$mainUrl/baru.php" to "Episode Terbaru",
+        "$mainUrl/index.php?terbaru=1" to "Episode Terbaru",
         "$mainUrl/ongoing.php" to "Sedang Tayang",
         "$mainUrl/completed.php" to "Tamat",
         "$mainUrl/movies.php" to "Anime Movie",
@@ -30,6 +37,8 @@ class Ylnime : MainAPI() {
             value.startsWith("//") -> "https:$value"
             value.startsWith("http://") || value.startsWith("https://") ->
                 value.replace("https://ylnime.com/?", "https://ylnime.com/index.php?")
+                    .replace("http://ylnime.com/?", "https://ylnime.com/index.php?")
+            value.startsWith("/?") -> "$mainUrl/index.php${value.substring(1)}"
             value.startsWith("?") -> "$mainUrl/index.php$value"
             value.startsWith("/") -> "$mainUrl$value"
             else -> "$mainUrl/$value"
