@@ -157,8 +157,7 @@ class Ylnime : MainAPI() {
                     val episodeTitle = attrs.optString("canonicalTitle").trim()
                     if (number in episodeNumbers && episodeTitle.isNotBlank() && episodeTitle != "null") {
                         titlesByNumber[number] = episodeTitle
-                    }                }
-            }
+                    }                }            }
             titlesByNumber
         } catch (_: Exception) {
             emptyMap()
@@ -317,8 +316,7 @@ class Ylnime : MainAPI() {
                 }
             } else {
                 collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {                    this.referer = pageReferer
-                    this.quality = quality
-                })
+                    this.quality = quality                })
             }
         }
 
@@ -326,9 +324,9 @@ class Ylnime : MainAPI() {
             // Support the original "const streams = [...]" format and common object
             // assignments used by the site's newer player scripts.
             val arrayPatterns = listOf(
-                Regex("""(?s)(?:const|let|var)\\s+streams\\s*=\\s*(\\[[\\s\\S]*?\\]);?"""),
-                Regex("""(?s)["']?streams["']?\\s*:\\s*(\\[[\\s\\S]*?\\])"""),
-                Regex("""(?s)(?:const|let|var)\\s+sources\\s*=\\s*(\\[[\\s\\S]*?\\]);?""")
+                Regex("""(?s)(?:const|let|var)\s+streams\s*=\s*(\[[\s\S]*?\]);?"""),
+                Regex("""(?s)["']?streams["']?\s*:\s*(\[[\s\S]*?\])"""),
+                Regex("""(?s)(?:const|let|var)\s+sources\s*=\s*(\[[\s\S]*?\]);?""")
             )
             for (pattern in arrayPatterns) {
                 val rawArrays = pattern.findAll(html).mapNotNull { it.groupValues.getOrNull(1) }.toList()
@@ -374,7 +372,7 @@ class Ylnime : MainAPI() {
             }
 
             // Last-resort extraction for URLs embedded in inline player configuration.
-            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\\s*:\\s*["'](https?:\\?/\\?/[^"'\\s]+)["']""").findAll(html)) {
+            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\s*:\s*["'](https?:\?/\?/[^"'\s]+)["']""").findAll(html)) {
                 addStream(match.groupValues[1], url)
             }
         }
