@@ -1,4 +1,4 @@
-version = 15
+version = 16
 cloudstream {
     description = "YLnime — Anime Subtitle Indonesia"
     language = "id"
