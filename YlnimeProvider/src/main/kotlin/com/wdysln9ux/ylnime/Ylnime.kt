@@ -157,8 +157,7 @@ class Ylnime : MainAPI() {
                     val episodeTitle = attrs.optString("canonicalTitle").trim()
                     if (number in episodeNumbers && episodeTitle.isNotBlank() && episodeTitle != "null") {
                         titlesByNumber[number] = episodeTitle
-                    }                }            }
-            titlesByNumber
+                    }                }            }            titlesByNumber
         } catch (_: Exception) {
             emptyMap()
         }
@@ -317,8 +316,7 @@ class Ylnime : MainAPI() {
             } else {
                 collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {                    this.referer = pageReferer
                     this.quality = quality                })
-            }
-        }
+            }        }
 
         suspend fun collectStreams(url: String, html: String) {
             // Support the original "const streams = [...]" format and common object
@@ -372,7 +370,7 @@ class Ylnime : MainAPI() {
             }
 
             // Last-resort extraction for URLs embedded in inline player configuration.
-            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\s*:\s*["'](https?:\?/\?/[^"'\s]+)["']""").findAll(html)) {
+            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\s*:\s*["'](https?://[^"'\s]+)["']""").findAll(html)) {
                 addStream(match.groupValues[1], url)
             }
         }
