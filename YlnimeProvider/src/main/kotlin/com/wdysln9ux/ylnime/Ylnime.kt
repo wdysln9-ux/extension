@@ -157,8 +157,7 @@ class Ylnime : MainAPI() {
                     val episodeTitle = attrs.optString("canonicalTitle").trim()
                     if (number in episodeNumbers && episodeTitle.isNotBlank() && episodeTitle != "null") {
                         titlesByNumber[number] = episodeTitle
-                    }
-                }
+                    }                }
             }
             titlesByNumber
         } catch (_: Exception) {
@@ -287,7 +286,7 @@ class Ylnime : MainAPI() {
                 ?: Qualities.Unknown.value
 
         suspend fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
-            val streamUrl = url.trim().replace("\\\\/", "/")
+            val streamUrl = url.trim().replace("\\/", "/")
                 .replace("&amp;", "&")
                 .trim('"', '\'', ' ')
             if (!streamUrl.startsWith("http", true)) return
@@ -317,8 +316,7 @@ class Ylnime : MainAPI() {
                     })
                 }
             } else {
-                collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {
-                    this.referer = pageReferer
+                collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {                    this.referer = pageReferer
                     this.quality = quality
                 })
             }
@@ -376,7 +374,7 @@ class Ylnime : MainAPI() {
             }
 
             // Last-resort extraction for URLs embedded in inline player configuration.
-            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\\s*:\\s*["'](https?:\\\\?/\\\\?/[^"'\\s]+)["']""").findAll(html)) {
+            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\\s*:\\s*["'](https?:\\?/\\?/[^"'\\s]+)["']""").findAll(html)) {
                 addStream(match.groupValues[1], url)
             }
         }
