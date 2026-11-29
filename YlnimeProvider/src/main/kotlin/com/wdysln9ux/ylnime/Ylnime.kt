@@ -286,20 +286,44 @@ class Ylnime : MainAPI() {
                 .find(value)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: Qualities.Unknown.value
 
+        fun decodeYlnimeStreamUrl(raw: String): String {
+            val value = raw.trim().replace("&amp;", "&").trim('"', '\'', ' ')
+            if (!value.startsWith("~")) return value
+            val encoded = value.removePrefix("~")
+            val decoded = runCatching {
+                String(
+                    android.util.Base64.decode(
+                        encoded,
+                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+                    ),
+                    Charsets.UTF_8
+                )
+            }.getOrNull() ?: runCatching {
+                String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrNull() ?: return ""
+            // YLnime stores stream URLs as "~" + Base64(reverse(url)).
+            return decoded.reversed().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }.orEmpty()
+        }
+
         suspend fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
-            val streamUrl = url.trim().replace("\\/", "/")
-                .replace("&amp;", "&")
-                .trim('"', '\'', ' ')
-            if (!streamUrl.startsWith("http", true)) return
+            val streamUrl = decodeYlnimeStreamUrl(url.replace("\\/", "/"))
+            if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) return
             if (streamUrl.contains("javascript:", true) || streamUrl.contains("about:blank", true)) return
+            // Never expose the site's own homepage/episode page as a playable video URL.
+            val streamHost = runCatching { java.net.URI(streamUrl).host.orEmpty().lowercase() }.getOrDefault("")
+            if (streamHost == "ylnime.com" || streamHost == "www.ylnime.com") return
 
             val quality = qualityFrom("$qualityHint $streamUrl")
             val server = when {
                 streamUrl.contains("pixeldrain", true) -> "Pixeldrain"
+                streamUrl.contains("animeverse", true) -> "Animeverse"
                 streamUrl.contains("googlevideo", true) || streamUrl.contains("blogger", true) -> "Blogger"
                 streamUrl.contains("vidhide", true) -> "VidHide"
-                streamUrl.contains("animekita", true) -> "YLnime CDN"
-                else -> "YLnime Server"
+                streamUrl.contains("animekita", true) -> "AnimeKita"
+                else -> runCatching {
+                    java.net.URI(streamUrl).host.orEmpty().removePrefix("www.")
+                        .split(".").dropLast(1).lastOrNull()?.replaceFirstChar { it.uppercase() }
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "YLnime Server"
             }
             val label = server + if (quality > 0) " " + quality + "p" else ""
             if (streamUrl.contains(".m3u8", true)) {
