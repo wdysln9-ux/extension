@@ -429,7 +429,7 @@
             "wdysln9-ux"
         ],
         "description": "YLnime \u2014 Anime Subtitle Indonesia",
-        "fileSize": 52785,
+        "fileSize": 53280,
         "repositoryUrl": "https://github.com/wdysln9-ux/extension",
         "language": "id",
         "tvTypes": [
@@ -439,6 +439,6 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=ylnime.com&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-ca6890f8b32aea7125450eb12d4d6483003e2d2571ec2c21359453c7f45d5543"
+        "fileHash": "sha256-0930a3603c92d4dc5cd03777cb27bb31aa189a0abbdb1a3bae672f79672bad91"
     }
 ]
