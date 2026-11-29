@@ -280,7 +280,7 @@ class Ylnime : MainAPI() {
         fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
             val streamUrl = url.trim().replace("\\\\/", "/")
                 .replace("&amp;", "&")
-                .trim('"', '\\'', ' ')
+                .trim('"', '\'', ' ')
             if (!streamUrl.startsWith("http", true)) return
             if (streamUrl.contains("javascript:", true) || streamUrl.contains("about:blank", true)) return
 
