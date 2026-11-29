@@ -269,14 +269,6 @@ class Ylnime : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val pageUrl = normalizeUrl(data) ?: data
-        // Use normal browser headers for episode pages. The site remains accessible in
-        // browsers, so avoid receiving a reduced response from the provider HTTP client.
-        val pageHeaders = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Language" to "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Cache-Control" to "no-cache"
-        )
         val collected = mutableListOf<ExtractorLink>()
         val visitedPages = linkedSetOf(pageUrl)
 
@@ -327,7 +319,7 @@ class Ylnime : MainAPI() {
         }
 
         try {
-            val baseDoc = app.get(pageUrl, headers = pageHeaders, referer = "$mainUrl/").document
+            val baseDoc = app.get(pageUrl, referer = "$mainUrl/").document
             collectStreams(pageUrl, baseDoc.html())
 
             val resolutionUrls = baseDoc.select("a[href*='reso=']")
@@ -353,7 +345,7 @@ class Ylnime : MainAPI() {
             for (resolutionUrl in resolutionUrls.distinct()) {
                 if (!visitedPages.add(resolutionUrl)) continue
                 try {
-                    val resolutionDoc = app.get(resolutionUrl, headers = pageHeaders, referer = pageUrl).document
+                    val resolutionDoc = app.get(resolutionUrl, referer = pageUrl).document
                     collectStreams(resolutionUrl, resolutionDoc.html())
                 } catch (_: Exception) {
                     // Some episodes do not have every resolution.
