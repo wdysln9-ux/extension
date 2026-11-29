@@ -277,45 +277,100 @@ class Ylnime : MainAPI() {
                 .find(value)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: Qualities.Unknown.value
 
-        suspend fun collectStreams(url: String, html: String) {
-            val streams = Regex("""(?s)(?:const|let|var)\s+streams\s*=\s*(\[[\s\S]*?\]);""")
-                .find(html)?.groupValues?.getOrNull(1)
+        fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
+            val streamUrl = url.trim().replace("\\\\/", "/")
+                .replace("&amp;", "&")
+                .trim('"', '\\'', ' ')
+            if (!streamUrl.startsWith("http", true)) return
+            if (streamUrl.contains("javascript:", true) || streamUrl.contains("about:blank", true)) return
 
-            if (streams != null) {
-                try {
-                    val arr = JSONArray(streams)
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val streamUrl = item.optString("link").replace("\\/", "/").trim()
-                        if (!streamUrl.startsWith("http")) continue
-
-                        val quality = qualityFrom(item.optString("reso") + " " + streamUrl)
-                        val server = when {
-                            streamUrl.contains("pixeldrain", true) -> "Pixeldrain"
-                            streamUrl.contains("googlevideo", true) ||
-                                streamUrl.contains("blogger", true) -> "Blogger"
-                            streamUrl.contains("vidhide", true) -> "VidHide"
-                            streamUrl.contains("animekita", true) -> "YLnime CDN"
-                            else -> "YLnime Server"
-                        }
-                        val label = server + if (quality > 0) " " + quality + "p" else ""
-
-                        if (streamUrl.contains(".m3u8", true)) {
-                            M3u8Helper.generateM3u8(server, streamUrl, url).forEach { link ->
-                                collected.add(newExtractorLink(server, label, link.url, INFER_TYPE) {
-                                    this.referer = url
-                                    this.quality = quality
-                                })
-                            }
-                        } else {
-                            collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {
-                                this.referer = url
-                                this.quality = quality
-                            })
-                        }
-                    }
-                } catch (_: Exception) { }
+            val quality = qualityFrom("$qualityHint $streamUrl")
+            val server = when {
+                streamUrl.contains("pixeldrain", true) -> "Pixeldrain"
+                streamUrl.contains("googlevideo", true) || streamUrl.contains("blogger", true) -> "Blogger"
+                streamUrl.contains("vidhide", true) -> "VidHide"
+                streamUrl.contains("animekita", true) -> "YLnime CDN"
+                else -> "YLnime Server"
             }
+            val label = server + if (quality > 0) " " + quality + "p" else ""
+            if (streamUrl.contains(".m3u8", true)) {
+                try {
+                    M3u8Helper.generateM3u8(server, streamUrl, pageReferer).forEach { link ->
+                        collected.add(newExtractorLink(server, label, link.url, INFER_TYPE) {
+                            this.referer = pageReferer
+                            this.quality = quality
+                        })
+                    }
+                } catch (_: Exception) {
+                    collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {
+                        this.referer = pageReferer
+                        this.quality = quality
+                    })
+                }
+            } else {
+                collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {
+                    this.referer = pageReferer
+                    this.quality = quality
+                })
+            }
+        }
+
+        suspend fun collectStreams(url: String, html: String) {
+            // Support the original "const streams = [...]" format and common object
+            // assignments used by the site's newer player scripts.
+            val arrayPatterns = listOf(
+                Regex("""(?s)(?:const|let|var)\\s+streams\\s*=\\s*(\\[[\\s\\S]*?\\]);?"""),
+                Regex("""(?s)["']?streams["']?\\s*:\\s*(\\[[\\s\\S]*?\\])"""),
+                Regex("""(?s)(?:const|let|var)\\s+sources\\s*=\\s*(\\[[\\s\\S]*?\\]);?""")
+            )
+            for (pattern in arrayPatterns) {
+                val rawArrays = pattern.findAll(html).mapNotNull { it.groupValues.getOrNull(1) }.toList()
+                for (raw in rawArrays) {
+                    try {
+                        val arr = JSONArray(raw)
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            val streamUrl = listOf("link", "url", "src", "file")
+                                .firstNotNullOfOrNull { key ->
+                                    item.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                                } ?: continue
+                            val quality = listOf("reso", "quality", "label", "name")
+                                .firstNotNullOfOrNull { key ->
+                                    item.optString(key).takeIf { it.isNotBlank() && it != "null" }
+                                }.orEmpty()
+                            addStream(streamUrl, url, quality)
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
+
+            // Some resolutions expose the player URL directly instead of a streams array.
+            val doc = org.jsoup.Jsoup.parse(html, url)
+            doc.select("video[src], video source[src], source[src]").forEach { element ->
+                addStream(element.attr("abs:src").ifBlank { element.attr("src") }, url)
+            }
+            doc.select("iframe[src]").forEach { iframe ->
+                val src = iframe.attr("abs:src").ifBlank { iframe.attr("src") }
+                if (src.isNotBlank() && !src.contains("ads", true) &&
+                    !src.contains("facebook", true) && !src.contains("cbox", true)) {
+                    try {
+                        loadExtractor(src, url, subtitleCallback) { link -> collected.add(link) }
+                    } catch (_: Exception) { }
+                }
+            }
+            doc.select("a[href]").forEach { anchor ->
+                val href = anchor.attr("abs:href").ifBlank { anchor.attr("href") }
+                if (href.contains(".m3u8", true) || href.contains(".mp4", true) ||
+                    href.contains("pixeldrain", true) || href.contains("vidhide", true)) {
+                    addStream(href, url, anchor.text())
+                }
+            }
+
+            // Last-resort extraction for URLs embedded in inline player configuration.
+            Regex("""(?i)["'](?:file|src|url|link)["']\\s*:\\s*["'](https?:\\\\?/\\\\?/[^"'\\s]+)["']""")
+                .findAll(html).forEach { match ->
+                    addStream(match.groupValues[1], url)
+                }
         }
 
         try {
