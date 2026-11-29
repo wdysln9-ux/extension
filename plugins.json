@@ -422,14 +422,14 @@
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/YlnimeProvider.cs3",
         "status": 1,
-        "version": 21,
+        "version": 22,
         "name": "YlnimeProvider",
         "internalName": "YlnimeProvider",
         "authors": [
             "wdysln9-ux"
         ],
         "description": "YLnime \u2014 Anime Subtitle Indonesia",
-        "fileSize": 58535,
+        "fileSize": 49674,
         "repositoryUrl": "https://github.com/wdysln9-ux/extension",
         "language": "id",
         "tvTypes": [
@@ -439,6 +439,6 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=ylnime.com&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-6ec7f2fcef2f010c755caaac269f4f1fb1f2fbe25d1bebdbd78472f392c172af"
+        "fileHash": "sha256-d83bab5402dcdc52662edc0bc7d57df498999377ee2fe307b06fe86fe2853372"
     }
 ]
