@@ -422,7 +422,7 @@
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/YlnimeProvider.cs3",
         "status": 1,
-        "version": 12,
+        "version": 13,
         "name": "YlnimeProvider",
         "internalName": "YlnimeProvider",
         "authors": [
@@ -439,6 +439,6 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=ylnime.com&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-0930a3603c92d4dc5cd03777cb27bb31aa189a0abbdb1a3bae672f79672bad91"
+        "fileHash": "sha256-ca5b0e04d7b5233f969b3c1afdc6972f25b3fc696644b443737147c25c4cd2cf"
     }
 ]
