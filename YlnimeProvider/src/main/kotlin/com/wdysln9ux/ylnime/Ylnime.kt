@@ -157,7 +157,10 @@ class Ylnime : MainAPI() {
                     val episodeTitle = attrs.optString("canonicalTitle").trim()
                     if (number in episodeNumbers && episodeTitle.isNotBlank() && episodeTitle != "null") {
                         titlesByNumber[number] = episodeTitle
-                    }                }            }            titlesByNumber
+                    }
+                }
+            }
+            titlesByNumber
         } catch (_: Exception) {
             emptyMap()
         }
