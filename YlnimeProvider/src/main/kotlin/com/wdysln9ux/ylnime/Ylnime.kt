@@ -277,7 +277,7 @@ class Ylnime : MainAPI() {
                 .find(value)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: Qualities.Unknown.value
 
-        fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
+        suspend fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
             val streamUrl = url.trim().replace("\\\\/", "/")
                 .replace("&amp;", "&")
                 .trim('"', '\'', ' ')
@@ -346,10 +346,10 @@ class Ylnime : MainAPI() {
 
             // Some resolutions expose the player URL directly instead of a streams array.
             val doc = org.jsoup.Jsoup.parse(html, url)
-            doc.select("video[src], video source[src], source[src]").forEach { element ->
+            for (element in doc.select("video[src], video source[src], source[src]")) {
                 addStream(element.attr("abs:src").ifBlank { element.attr("src") }, url)
             }
-            doc.select("iframe[src]").forEach { iframe ->
+            for (iframe in doc.select("iframe[src]")) {
                 val src = iframe.attr("abs:src").ifBlank { iframe.attr("src") }
                 if (src.isNotBlank() && !src.contains("ads", true) &&
                     !src.contains("facebook", true) && !src.contains("cbox", true)) {
@@ -358,7 +358,7 @@ class Ylnime : MainAPI() {
                     } catch (_: Exception) { }
                 }
             }
-            doc.select("a[href]").forEach { anchor ->
+            for (anchor in doc.select("a[href]")) {
                 val href = anchor.attr("abs:href").ifBlank { anchor.attr("href") }
                 if (href.contains(".m3u8", true) || href.contains(".mp4", true) ||
                     href.contains("pixeldrain", true) || href.contains("vidhide", true)) {
@@ -367,10 +367,9 @@ class Ylnime : MainAPI() {
             }
 
             // Last-resort extraction for URLs embedded in inline player configuration.
-            Regex("""(?i)["'](?:file|src|url|link)["']\\s*:\\s*["'](https?:\\\\?/\\\\?/[^"'\\s]+)["']""")
-                .findAll(html).forEach { match ->
-                    addStream(match.groupValues[1], url)
-                }
+            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\\s*:\\s*["'](https?:\\\\?/\\\\?/[^"'\\s]+)["']""").findAll(html)) {
+                addStream(match.groupValues[1], url)
+            }
         }
 
         try {
@@ -407,18 +406,18 @@ class Ylnime : MainAPI() {
                 }
             }
 
-            baseDoc.select("video source[src], video[src]").forEach { element ->
-                val src = normalizeUrl(element.attr("src")) ?: return@forEach
+            for (element in baseDoc.select("video source[src], video[src]")) {
+                val src = normalizeUrl(element.attr("src")) ?: continue
                 collected.add(newExtractorLink("YLnime", "YLnime Direct", src, INFER_TYPE) {
                     this.referer = pageUrl
                     this.quality = qualityFrom(src)
                 })
             }
 
-            baseDoc.select("iframe[src]").forEach { iframe ->
-                val src = normalizeUrl(iframe.attr("src")) ?: return@forEach
+            for (iframe in baseDoc.select("iframe[src]")) {
+                val src = normalizeUrl(iframe.attr("src")) ?: continue
                 if (src.contains("ads", true) || src.contains("facebook", true) ||
-                    src.contains("cbox", true)) return@forEach
+                    src.contains("cbox", true)) continue
                 try {
                     loadExtractor(src, pageUrl, subtitleCallback) { link ->
                         collected.add(link)
