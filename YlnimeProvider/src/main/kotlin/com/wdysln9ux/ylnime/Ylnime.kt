@@ -277,189 +277,100 @@ class Ylnime : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val pageUrl = normalizeUrl(data) ?: data
-        val collected = mutableListOf<ExtractorLink>()
-        val visitedPages = linkedSetOf(pageUrl)
+        // The actual streams are returned by YLnime's player JSON endpoint.
+        fun queryValue(url: String, key: String): String? {
+            val query = url.substringAfter("?", "")
+            if (query.isBlank()) return null
+            return query.split("&").firstNotNullOfOrNull { part ->
+                val rawName = part.substringBefore("=")
+                val name = runCatching { java.net.URLDecoder.decode(rawName, "UTF-8") }.getOrDefault(rawName)
+                if (!name.equals(key, true)) return@firstNotNullOfOrNull null
+                val rawValue = part.substringAfter("=", "")
+                runCatching { java.net.URLDecoder.decode(rawValue, "UTF-8") }.getOrDefault(rawValue)
+            }
+        }
 
-        fun qualityFrom(value: String): Int =
-            Regex("(1080|720|480|360)")
-                .find(value)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: Qualities.Unknown.value
+        val episodeId = queryValue(data, "episode") ?: return false
+        val seriesSlug = queryValue(data, "series") ?: return false
+        val emitted = linkedSetOf<String>()
+        var found = false
 
-        fun decodeYlnimeStreamUrl(raw: String): String {
+        fun decodeStreamUrl(raw: String): String {
             val value = raw.trim().replace("&amp;", "&").trim('"', '\'', ' ')
             if (!value.startsWith("~")) return value
-            val encoded = value.removePrefix("~")
             val decoded = runCatching {
                 String(
-                    android.util.Base64.decode(
-                        encoded,
-                        android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                    ),
+                    android.util.Base64.decode(value.removePrefix("~"), android.util.Base64.DEFAULT),
                     Charsets.UTF_8
                 )
-            }.getOrNull() ?: runCatching {
-                String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), Charsets.UTF_8)
             }.getOrNull() ?: return ""
-            // YLnime stores stream URLs as "~" + Base64(reverse(url)).
-            return decoded.reversed().takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }.orEmpty()
+            return decoded.reversed().takeIf {
+                it.startsWith("https://", true) || it.startsWith("http://", true)
+            }.orEmpty()
         }
 
-        suspend fun addStream(url: String, pageReferer: String, qualityHint: String = "") {
-            val streamUrl = decodeYlnimeStreamUrl(url.replace("\\/", "/"))
-            if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) return
-            if (streamUrl.contains("javascript:", true) || streamUrl.contains("about:blank", true)) return
-            // Never expose the site's own homepage/episode page as a playable video URL.
-            val streamHost = runCatching { java.net.URI(streamUrl).host.orEmpty().lowercase() }.getOrDefault("")
-            if (streamHost == "ylnime.com" || streamHost == "www.ylnime.com") return
+        for (reso in listOf("1080p", "720p", "480p", "360p")) {
+            val endpoint = "$mainUrl/index.php?yl_ep_json=1" +
+                "&episode=" + java.net.URLEncoder.encode(episodeId, "UTF-8") +
+                "&series=" + java.net.URLEncoder.encode(seriesSlug, "UTF-8") +
+                "&reso=" + java.net.URLEncoder.encode(reso, "UTF-8")
 
-            val quality = qualityFrom("$qualityHint $streamUrl")
-            val server = when {
-                streamUrl.contains("pixeldrain", true) -> "Pixeldrain"
-                streamUrl.contains("animeverse", true) -> "Animeverse"
-                streamUrl.contains("googlevideo", true) || streamUrl.contains("blogger", true) -> "Blogger"
-                streamUrl.contains("vidhide", true) -> "VidHide"
-                streamUrl.contains("animekita", true) -> "AnimeKita"
-                else -> runCatching {
-                    java.net.URI(streamUrl).host.orEmpty().removePrefix("www.")
-                        .split(".").dropLast(1).lastOrNull()?.replaceFirstChar { it.uppercase() }
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "YLnime Server"
-            }
-            val label = server + if (quality > 0) " " + quality + "p" else ""
-            if (streamUrl.contains(".m3u8", true)) {
-                try {
-                    M3u8Helper.generateM3u8(server, streamUrl, pageReferer).forEach { link ->
-                        collected.add(newExtractorLink(server, label, link.url, INFER_TYPE) {
-                            this.referer = pageReferer
-                            this.quality = quality
-                        })
+            val responseText = runCatching {
+                app.get(endpoint, referer = "$mainUrl/").text
+            }.getOrNull() ?: continue
+            val json = runCatching { org.json.JSONObject(responseText) }.getOrNull() ?: continue
+            if (!json.optBoolean("ok", false)) continue
+
+            val streams = json.optJSONArray("streams") ?: continue
+            for (i in 0 until streams.length()) {
+                val stream = streams.optJSONObject(i) ?: continue
+                val rawLink = stream.optString("link").takeIf {
+                    it.isNotBlank() && it != "null"
+                } ?: continue
+                val streamUrl = decodeStreamUrl(rawLink)
+                if (!streamUrl.startsWith("https://", true) &&
+                    !streamUrl.startsWith("http://", true)) continue
+
+                val host = runCatching { java.net.URI(streamUrl).host.orEmpty().removePrefix("www.") }
+                    .getOrDefault("")
+                if (host.equals("ylnime.com", true)) continue
+                if (!emitted.add(streamUrl)) continue
+
+                val qualityLabel = stream.optString("reso").takeIf {
+                    it.isNotBlank() && it != "null"
+                } ?: reso
+                val quality = Regex("(1080|720|480|360)")
+                    .find(qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Qualities.Unknown.value
+                val serverName = when {
+                    host.contains("animeverse", true) -> "Animeverse"
+                    host.contains("animekita", true) -> "AnimeKita"
+                    host.contains("pixeldrain", true) -> "Pixeldrain"
+                    else -> host.substringBeforeLast(".", host).substringAfterLast(".")
+                        .ifBlank { "YLnime Server" }
+                        .replaceFirstChar { it.uppercase() }
+                }
+
+                if (streamUrl.contains(".m3u8", true)) {
+                    val links = runCatching {
+                        M3u8Helper.generateM3u8(
+                            serverName, streamUrl, "$mainUrl/",
+                            headers = mapOf("Referer" to "$mainUrl/")
+                        )
+                    }.getOrNull().orEmpty()
+                    links.forEach { link ->
+                        callback(link)
+                        found = true
                     }
-                } catch (_: Exception) {
-                    collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {
-                        this.referer = pageReferer
+                } else {
+                    callback(newExtractorLink(serverName, "$serverName $qualityLabel", streamUrl, INFER_TYPE) {
+                        this.referer = "$mainUrl/"
                         this.quality = quality
                     })
+                    found = true
                 }
-            } else {
-                collected.add(newExtractorLink(server, label, streamUrl, INFER_TYPE) {                    this.referer = pageReferer
-                    this.quality = quality                })
-            }        }
-
-        suspend fun collectStreams(url: String, html: String) {
-            // Support the original "const streams = [...]" format and common object
-            // assignments used by the site's newer player scripts.
-            val arrayPatterns = listOf(
-                Regex("""(?s)(?:const|let|var)\s+streams\s*=\s*(\[[\s\S]*?\]);?"""),
-                Regex("""(?s)["']?streams["']?\s*:\s*(\[[\s\S]*?\])"""),
-                Regex("""(?s)(?:const|let|var)\s+sources\s*=\s*(\[[\s\S]*?\]);?""")
-            )
-            for (pattern in arrayPatterns) {
-                val rawArrays = pattern.findAll(html).mapNotNull { it.groupValues.getOrNull(1) }.toList()
-                for (raw in rawArrays) {
-                    try {
-                        val arr = JSONArray(raw)
-                        for (i in 0 until arr.length()) {
-                            val item = arr.optJSONObject(i) ?: continue
-                            val streamUrl = listOf("link", "url", "src", "file")
-                                .firstNotNullOfOrNull { key ->
-                                    item.optString(key).takeIf { it.isNotBlank() && it != "null" }
-                                } ?: continue
-                            val quality = listOf("reso", "quality", "label", "name")
-                                .firstNotNullOfOrNull { key ->
-                                    item.optString(key).takeIf { it.isNotBlank() && it != "null" }
-                                }.orEmpty()
-                            addStream(streamUrl, url, quality)
-                        }
-                    } catch (_: Exception) { }
-                }
-            }
-
-            // Some resolutions expose the player URL directly instead of a streams array.
-            val doc = org.jsoup.Jsoup.parse(html, url)
-            for (element in doc.select("video[src], video source[src], source[src]")) {
-                addStream(element.attr("abs:src").ifBlank { element.attr("src") }, url)
-            }
-            for (iframe in doc.select("iframe[src]")) {
-                val src = iframe.attr("abs:src").ifBlank { iframe.attr("src") }
-                if (src.isNotBlank() && !src.contains("ads", true) &&
-                    !src.contains("facebook", true) && !src.contains("cbox", true)) {
-                    try {
-                        loadExtractor(src, url, subtitleCallback) { link -> collected.add(link) }
-                    } catch (_: Exception) { }
-                }
-            }
-            for (anchor in doc.select("a[href]")) {
-                val href = anchor.attr("abs:href").ifBlank { anchor.attr("href") }
-                if (href.contains(".m3u8", true) || href.contains(".mp4", true) ||
-                    href.contains("pixeldrain", true) || href.contains("vidhide", true)) {
-                    addStream(href, url, anchor.text())
-                }
-            }
-
-            // Last-resort extraction for URLs embedded in inline player configuration.
-            for (match in Regex("""(?i)["'](?:file|src|url|link)["']\s*:\s*["'](https?://[^"'\s]+)["']""").findAll(html)) {
-                addStream(match.groupValues[1], url)
             }
         }
-
-        try {
-            val baseDoc = app.get(pageUrl, referer = "$mainUrl/").document
-            collectStreams(pageUrl, baseDoc.html())
-
-            val resolutionUrls = baseDoc.select("a[href*='reso=']")
-                .mapNotNull { normalizeUrl(it.attr("href")) }
-                .distinct()
-                .sortedByDescending { qualityFrom(it) }
-                .toMutableList()
-
-            if (!pageUrl.contains("reso=", true)) {
-                val separator = if (pageUrl.contains("?")) "&" else "?"
-                // YLnime pages may expect either a numeric resolution or a "p" suffix.
-                // Try both forms so 1080p is not skipped when the site uses reso=1080.
-                listOf("1080", "1080p", "720", "720p", "480", "480p", "360", "360p").forEach { reso ->
-                    val candidate = pageUrl + separator + "reso=" + reso
-                    if (resolutionUrls.none {
-                            it.substringAfter("reso=", "").substringBefore("&").equals(reso, true)
-                        }) {
-                        resolutionUrls.add(candidate)
-                    }
-                }
-            }
-
-            for (resolutionUrl in resolutionUrls.distinct()) {
-                if (!visitedPages.add(resolutionUrl)) continue
-                try {
-                    val resolutionDoc = app.get(resolutionUrl, referer = pageUrl).document
-                    collectStreams(resolutionUrl, resolutionDoc.html())
-                } catch (_: Exception) {
-                    // Some episodes do not have every resolution.
-                }
-            }
-
-            for (element in baseDoc.select("video source[src], video[src]")) {
-                val src = normalizeUrl(element.attr("src")) ?: continue
-                collected.add(newExtractorLink("YLnime", "YLnime Direct", src, INFER_TYPE) {
-                    this.referer = pageUrl
-                    this.quality = qualityFrom(src)
-                })
-            }
-
-            for (iframe in baseDoc.select("iframe[src]")) {
-                val src = normalizeUrl(iframe.attr("src")) ?: continue
-                if (src.contains("ads", true) || src.contains("facebook", true) ||
-                    src.contains("cbox", true)) continue
-                try {
-                    loadExtractor(src, pageUrl, subtitleCallback) { link ->
-                        collected.add(link)
-                    }
-                } catch (_: Exception) { }
-            }
-        } catch (_: Exception) {
-            // Return any links collected before a network error.
-        }
-
-        val sortedLinks = collected.distinctBy { it.url }.sortedByDescending { it.quality }
-        sortedLinks.forEach(callback)
-        return sortedLinks.isNotEmpty()
+        return found
     }
 }
