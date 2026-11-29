@@ -363,7 +363,7 @@ class Ylnime : MainAPI() {
                         found = true
                     }
                 } else {
-                    callback(newExtractorLink(serverName, "$serverName $qualityLabel", streamUrl, INFER_TYPE) {
+                    callback(newExtractorLink(serverName, serverName, streamUrl, INFER_TYPE) {
                         this.referer = "$mainUrl/"
                         this.quality = quality
                     })
