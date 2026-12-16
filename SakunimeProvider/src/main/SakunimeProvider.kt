@@ -1,10 +1,11 @@
 package com.wdysln9ux.sakunime
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import org.jsoup.nodes.Element
-import org.jsoup.nodes.Document
-import java.net.URI
 import java.net.URLEncoder
 
 class SakunimeProvider : MainAPI() {
@@ -17,260 +18,174 @@ class SakunimeProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
 
     override val mainPage = mainPageOf(
-        "$mainUrl/anime/" to "Semua Anime",
-        "$mainUrl/anime/ongoing/" to "Ongoing",
-        "$mainUrl/anime/completed/" to "Completed"
+        "recent" to "Terbaru",
+        "ongoing" to "Ongoing",
+        "completed" to "Completed",
+        "popular" to "Popular"
     )
 
     private val headers = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language" to "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Referer" to "$mainUrl/"
+        "Accept" to "application/json, text/plain, */*",
+        "Origin" to mainUrl,
+        "Referer" to "$mainUrl/",
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     )
 
-    private fun absolute(raw: String?): String? {
-        val value = raw?.trim().orEmpty()
-        if (value.isBlank() || value == "#" ||
-            value.startsWith("javascript:", true) ||
-            value.startsWith("data:", true) ||
-            value.startsWith("mailto:", true)
-        ) return null
+    private fun JsonElement?.stringOrNull(): String? =
+        this?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
+            ?.trim()?.takeIf { it.isNotEmpty() }
 
-        return try {
-            val resolved = URI(mainUrl).resolve(value)
-            if (resolved.scheme !in listOf("http", "https")) null else resolved.toString()
-        } catch (_: Exception) {
-            null
+    private fun JsonElement?.intOrNull(): Int? =
+        this?.takeIf { !it.isJsonNull && it.isJsonPrimitive }
+            ?.let { runCatching { it.asInt }.getOrNull() }
+
+    private fun JsonObject.obj(key: String): JsonObject? =
+        get(key)?.takeIf { it.isJsonObject }?.asJsonObject
+
+    private fun JsonObject.array(key: String): JsonArray? =
+        get(key)?.takeIf { it.isJsonArray }?.asJsonArray
+
+    private suspend fun api(path: String): JsonObject {
+        val response = app.get("$mainUrl/sanka-anime/$path", headers = headers)
+        val root = runCatching { JsonParser.parseString(response.text).asJsonObject }
+            .getOrElse { throw ErrorLoadingException("Respons Sakunime bukan JSON yang valid") }
+        if (root.get("status").stringOrNull() != "success") {
+            val message = root.get("message").stringOrNull() ?: "Sakunime API gagal"
+            throw ErrorLoadingException(message)
+        }
+        return root
+    }
+
+    private fun typeFrom(raw: String?): TvType {
+        val value = raw.orEmpty().lowercase()
+        return when {
+            value.contains("movie") || value.contains("film") -> TvType.AnimeMovie
+            value.contains("ova") -> TvType.OVA
+            else -> TvType.Anime
         }
     }
 
-    private fun isSakunimeUrl(url: String): Boolean {
-        return try {
-            URI(url).host.equals(URI(mainUrl).host, ignoreCase = true)
-        } catch (_: Exception) {
-            false
-        }
+    private fun animeIdFromUrl(url: String): String? {
+        val segment = url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+        val id = segment.removePrefix("sm~")
+        return id.takeIf { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
     }
 
-    // Sakunime sekarang memakai ID seperti sm~slug dan si~angka pada URL detail.
-    private fun animeUrl(raw: String?): String? {
-        val url = absolute(raw) ?: return null
-        if (!isSakunimeUrl(url)) return null
+    private fun animeResponse(row: JsonObject): SearchResponse? {
+        val id = row.get("animeId").stringOrNull()
+            ?: row.get("id").stringOrNull()
+            ?: return null
+        val title = row.get("title").stringOrNull()
+            ?: row.get("jtitle").stringOrNull()
+            ?: return null
 
-        return try {
-            val path = URI(url).path.trimEnd('/')
-            val parts = path.split('/').filter { it.isNotBlank() }
-            if (parts.size == 2 && parts[0].equals("anime", true)) url.substringBefore('#')
-            else null
-        } catch (_: Exception) {
-            null
-        }
-    }
+        if (row.get("type").stringOrNull()?.startsWith("eps", true) == true) return null
 
-    // URL episode Sakunime memakai /watch/ dan dapat memiliki beberapa segmen ID.
-    private fun watchUrl(raw: String?): String? {
-        val url = absolute(raw) ?: return null
-        if (!isSakunimeUrl(url)) return null
-
-        return try {
-            if (URI(url).path.startsWith("/watch/")) url.substringBefore('#') else null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun imageUrl(element: Element?): String? {
-        if (element == null) return null
-        val raw = listOf(
-            "data-src", "data-lazy-src", "data-original", "data-original-src",
-            "data-lazy", "src"
-        ).asSequence()
-            .map { element.attr(it).trim() }
-            .firstOrNull { it.isNotBlank() && !it.startsWith("data:", true) }
-
-        if (!raw.isNullOrBlank()) return absolute(raw)
-
-        val style = element.attr("style")
-        val background = Regex("""url\(['"]?([^'")]+)['"]?\)""", RegexOption.IGNORE_CASE)
-            .find(style)?.groupValues?.getOrNull(1)
-        return absolute(background)
-    }
-
-    private fun cleanTitle(value: String?): String {
-        return value.orEmpty()
-            .replace(Regex("""\s+"""), " ")
-            .replace(Regex("""(?i)\s*(subtitle indonesia|sub indo)\s*$"""), "")
-            .trim()
-    }
-
-    private fun parseCard(anchor: Element): SearchResponse? {
-        val detailUrl = animeUrl(anchor.attr("href")) ?: return null
-        val card = anchor.parents().firstOrNull {
-            it.hasClass("acard") || it.hasClass("sresult")
-        } ?: anchor
-
-        // Beranda memakai .acard-title, sedangkan hasil pencarian memakai
-        // .sresult-title. Jangan memakai attr() kosong sebagai fallback,
-        // karena Jsoup mengembalikan string kosong (bukan null).
-        val image = card.selectFirst("img.acard-poster")
-            ?: card.selectFirst(".sresult-poster img")
-            ?: card.selectFirst("img")
-        val title = cleanTitle(
-            card.selectFirst(".acard-title")?.text()?.takeIf { it.isNotBlank() }
-                ?: card.selectFirst(".sresult-title")?.text()?.takeIf { it.isNotBlank() }
-                ?: card.attr("data-title").takeIf { it.isNotBlank() }
-                ?: image?.attr("data-title")?.takeIf { it.isNotBlank() }
-                ?: image?.attr("alt")?.takeIf { it.isNotBlank() }
-                ?: anchor.attr("title").takeIf { it.isNotBlank() }
-                ?: anchor.text()
-        )
-        if (title.isBlank()) return null
-
-        val poster = imageUrl(image)
-        val cardText = card.text()
-        val type = if (cardText.contains("ANIME MOVIE", true) || title.contains("movie", true)) {
-            TvType.AnimeMovie
-        } else {
-            TvType.Anime
-        }
-
-        return newAnimeSearchResponse(title, detailUrl, type) {
+        val poster = row.get("poster").stringOrNull()
+        val type = typeFrom(row.get("type").stringOrNull())
+        return newAnimeSearchResponse(title, "$mainUrl/anime/sm~$id", type) {
             posterUrl = poster
         }
     }
 
-    private fun parseListing(document: Document): List<SearchResponse> {
-        val results = linkedMapOf<String, SearchResponse>()
-
-        // Kartu anime aktual memakai <a class="acard" href="/anime/...">.
-        document.select("a.acard[href], a.sresult[href], a[href*='/anime/']").forEach { anchor ->
-            val result = parseCard(anchor) ?: return@forEach
-            results.putIfAbsent(result.url, result)
-        }
-
-        // Beberapa section memakai data-anime atau data-href pada kartu.
-        document.select("[data-href], [data-url]").forEach { element ->
-            val raw = element.attr("data-href").ifBlank { element.attr("data-url") }
-            val detailUrl = animeUrl(raw) ?: return@forEach
-            val card = element.parents().firstOrNull {
-                it.hasClass("acard") || it.hasClass("sresult")
-            } ?: element
-            val image = card.selectFirst("img.acard-poster")
-                ?: card.selectFirst(".sresult-poster img")
-                ?: card.selectFirst("img")
-            val title = cleanTitle(
-                card.selectFirst(".acard-title")?.text()?.takeIf { it.isNotBlank() }
-                    ?: card.selectFirst(".sresult-title")?.text()?.takeIf { it.isNotBlank() }
-                    ?: element.attr("data-title").takeIf { it.isNotBlank() }
-                    ?: element.attr("data-name").takeIf { it.isNotBlank() }
-                    ?: image?.attr("data-title")?.takeIf { it.isNotBlank() }
-                    ?: image?.attr("alt")?.takeIf { it.isNotBlank() }
-            )
-            if (title.isBlank()) return@forEach
-
-            val poster = imageUrl(image)
-            results.putIfAbsent(detailUrl, newAnimeSearchResponse(title, detailUrl, TvType.Anime) {
-                posterUrl = poster
-            })
-        }
-
-        return results.values.toList()
+    private fun responseRows(root: JsonObject): List<SearchResponse> {
+        val data = root.obj("data") ?: return emptyList()
+        return (data.array("animeList") ?: data.array("list") ?: JsonArray())
+            .mapNotNull { item ->
+                if (item.isJsonObject) animeResponse(item.asJsonObject) else null
+            }
+            .distinctBy { it.url }
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val baseUrl = request.data.ifBlank { "$mainUrl/anime/" }.trimEnd('/')
-        val pageUrl = if (page <= 1) "$baseUrl/" else "$baseUrl/$page/"
-        val document = app.get(pageUrl, headers = headers).document
-        val results = parseListing(document)
-        val hasNext = document.select(".pagination a[href], a.page-btn[href]").isNotEmpty()
+        val currentPage = page.coerceAtLeast(1)
+        val section = request.data.ifBlank { "recent" }
+            .lowercase()
+            .takeIf { it in setOf("recent", "ongoing", "completed", "popular") }
+            ?: "recent"
+
+        val root = api("$section?page=$currentPage")
+        val results = responseRows(root)
+        val hasNext = root.obj("pagination")
+            ?.get("hasNextPage")?.let { runCatching { it.asBoolean }.getOrNull() }
+            ?: false
 
         return newHomePageResponse(request.name, results, hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        if (query.isBlank()) return emptyList()
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
-        val document = app.get("$mainUrl/search/$encoded/", headers = headers).document
-        return parseListing(document)
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        return responseRows(api("search?q=$encoded"))
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val pageUrl = animeUrl(url) ?: throw ErrorLoadingException("URL anime Sakunime tidak valid")
-        val document = app.get(pageUrl, headers = headers).document
+        val animeId = animeIdFromUrl(url)
+            ?: throw ErrorLoadingException("ID anime Sakunime tidak valid")
 
-        val title = cleanTitle(
-            document.selectFirst("h1.tp-title")?.text()
-                ?: document.selectFirst("meta[property=og:title]")?.attr("content")
-                ?: document.title().substringBefore("|").substringBefore("- Sakunime")
-        )
-        if (title.isBlank()) throw ErrorLoadingException("Judul anime tidak ditemukan")
+        val root = api("anime/\${URLEncoder.encode(animeId, "UTF-8")}")
+        val data = root.obj("data")
+            ?: throw ErrorLoadingException("Detail anime Sakunime kosong")
 
-        val poster = absolute(
-            document.selectFirst("meta[property=og:image]")?.attr("content")
-                ?: document.selectFirst("meta[name=twitter:image]")?.attr("content")
-        ) ?: imageUrl(
-            document.selectFirst(".tp-poster img, .tp-cover img, .tp-side img, .tp-hero img")
-                ?: document.selectFirst("img")
-        )
+        val title = data.get("title").stringOrNull()
+            ?: data.get("japanese").stringOrNull()
+            ?: throw ErrorLoadingException("Judul anime tidak ditemukan")
+        val poster = data.get("poster").stringOrNull()
+            ?: data.get("banner").stringOrNull()
+        val plot = data.obj("synopsis")?.array("paragraphs")
+            ?.mapNotNull { it.stringOrNull() }
+            ?.filter { it.isNotBlank() }
+            ?.joinToString("\n\n")
+        val tvType = typeFrom(data.get("type").stringOrNull())
 
-        val plot = (
-            document.selectFirst("#tpSynopsis")?.text()
-                ?: document.selectFirst(".tp-synopsis")?.text()
-                ?: document.selectFirst("meta[name=description]")?.attr("content")
-        )?.let(::cleanTitle)?.takeIf { it.isNotBlank() }
-
-        val typeLabel = document.select(".tp-info-row").firstOrNull {
-            it.selectFirst("span")?.text()?.equals("Tipe", true) == true
-        }?.selectFirst("b")?.text().orEmpty()
-
-        val episodes = document.select(".tp-eplist a.tp-ep[href], a.tp-ep[href]")
-            .mapNotNull { anchor ->
-                val episodeLink = watchUrl(anchor.attr("href")) ?: return@mapNotNull null
-                val numberText = anchor.selectFirst(".tp-ep-num")?.text()
-                    ?: anchor.attr("data-ep-key")
-                    ?: anchor.text()
-                val number = Regex("""\d+(?:\.\d+)?""").find(numberText)
-                    ?.value?.toDoubleOrNull()?.toInt()
+        val episodes = (data.array("episodeList") ?: JsonArray())
+            .mapNotNull { item ->
+                if (!item.isJsonObject) return@mapNotNull null
+                val row = item.asJsonObject
+                val episodeId = row.get("episodeId").stringOrNull() ?: return@mapNotNull null
+                val number = row.get("title").intOrNull()
+                    ?: Regex("""episode[- ]?(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(episodeId)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: return@mapNotNull null
-                val episodeTitle = cleanTitle(
-                    anchor.selectFirst(".tp-ep-title")?.text()
-                        ?: anchor.attr("title")
-                        ?: anchor.text()
-                ).ifBlank { "Episode $number" }
-
-                newEpisode(episodeLink) {
-                    name = episodeTitle
+                newEpisode("sm~$episodeId") {
+                    name = "Episode $number"
                     episode = number
                 }
             }
             .distinctBy { it.data }
-            .sortedBy { it.episode ?: Int.MAX_VALUE }
+            .sortedByDescending { it.episode ?: 0 }
 
-        val tvType = when {
-            typeLabel.contains("OVA", true) -> TvType.OVA
-            typeLabel.contains("Movie", true) || typeLabel.contains("Film", true) -> TvType.AnimeMovie
-            else -> TvType.Anime
-        }
-
-        if (episodes.isNotEmpty()) {
-            return newTvSeriesLoadResponse(title, pageUrl, tvType, episodes) {
+        val pageUrl = "$mainUrl/anime/sm~$animeId"
+        if (tvType == TvType.AnimeMovie && episodes.size == 1) {
+            return newMovieLoadResponse(title, pageUrl, tvType, episodes.first().data) {
                 posterUrl = poster
                 this.plot = plot
             }
         }
-
-        // Film/OVA kadang hanya menampilkan tombol Tonton Eps tanpa daftar episode.
-        val firstWatch = watchUrl(document.selectFirst("a.tp-cta[href*='/watch/']")?.attr("href"))
-        if (firstWatch != null) {
-            return newMovieLoadResponse(title, pageUrl, tvType, firstWatch) {
-                posterUrl = poster
-                this.plot = plot
-            }
+        if (episodes.isEmpty()) {
+            throw ErrorLoadingException("Daftar episode anime ini tidak tersedia di Sakunime")
         }
-
-        throw ErrorLoadingException("Daftar episode Sakunime tidak ditemukan pada halaman ini")
+        return newTvSeriesLoadResponse(title, pageUrl, tvType, episodes) {
+            posterUrl = poster
+            this.plot = plot
+        }
     }
+
+    private fun JsonObject.serverIds(): List<String> {
+        val server = obj("server") ?: return emptyList()
+        val qualities = server.array("qualities") ?: return emptyList()
+        return qualities.flatMap { quality ->
+            if (!quality.isJsonObject) return@flatMap emptyList()
+            quality.asJsonObject.array("serverList")?.mapNotNull { item ->
+                if (!item.isJsonObject) return@mapNotNull null
+                item.asJsonObject.get("serverId").stringOrNull()
+            } ?: emptyList()
+        }.distinct()
+    }
+
+    private fun isDirectMedia(url: String): Boolean =
+        url.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))
 
     override suspend fun loadLinks(
         data: String,
@@ -278,48 +193,51 @@ class SakunimeProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val episodeUrl = watchUrl(data) ?: return false
-        val document = app.get(episodeUrl, headers = headers).document
+        val episodeId = data.removePrefix("sm~")
+            .takeIf { data.startsWith("sm~") && it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
+            ?: return false
+
+        val root = runCatching { api("episode/\${URLEncoder.encode(episodeId, "UTF-8")}") }
+            .getOrNull() ?: return false
+        val episode = root.obj("data") ?: return false
         var found = false
 
-        // Subtitle yang memang dicantumkan pada halaman episode.
-        document.select("track[src]").forEach { track ->
-            val subtitleUrl = absolute(track.attr("src")) ?: return@forEach
-            val language = track.attr("label").ifBlank {
-                track.attr("srclang").ifBlank { "Subtitle" }
-            }
-            subtitleCallback(SubtitleFile(language, subtitleUrl))
+        val emit: (ExtractorLink) -> Unit = {
+            found = true
+            callback(it)
         }
 
-        // Sakunime menaruh player aktif pada data-default milik #playerShell.
-        // Jangan menebak token server alternatif; gunakan URL embed yang benar-benar
-        // diberikan oleh halaman episode dan biarkan extractor Cloudstream menanganinya.
-        val playerShell = document.selectFirst("#playerShell")
-        val candidates = buildList {
-            absolute(playerShell?.attr("data-default"))?.let { add(it) }
-            document.select(
-                "#playerShell iframe[src], .player-frame iframe[src], " +
-                    ".player-frame video[src], .player-frame video source[src], " +
-                    "iframe[src], video[src], video source[src], source[src]"
-            ).forEach { element ->
-                absolute(element.attr("src"))?.let { add(it) }
-            }
-        }.distinct().filter { it != episodeUrl }
-
-        candidates.forEach { candidate ->
+        val defaultUrl = episode.get("defaultStreamingUrl").stringOrNull()
+        if (!defaultUrl.isNullOrBlank()) {
             try {
-                if (candidate.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))) {
-                    callback(newExtractorLink(name, "Sakunime", candidate, INFER_TYPE) {
-                        this.referer = episodeUrl
+                if (isDirectMedia(defaultUrl)) {
+                    emit(newExtractorLink(name, "Sakunime", defaultUrl, INFER_TYPE) {
+                        this.referer = "$mainUrl/"
                         this.quality = Qualities.Unknown.value
                     })
-                    found = true
                 } else {
-                    loadExtractor(candidate, episodeUrl, subtitleCallback, callback)
-                    found = true
+                    loadExtractor(defaultUrl, "$mainUrl/", subtitleCallback, emit)
                 }
             } catch (_: Exception) {
-                // Satu embed gagal tidak boleh menghentikan pemeriksaan embed lain.
+            }
+        }
+
+        for (serverId in episode.serverIds()) {
+            val serverRoot = runCatching {
+                api("server/\${URLEncoder.encode(serverId, "UTF-8")}")
+            }.getOrNull() ?: continue
+            val serverUrl = serverRoot.obj("data")?.get("url").stringOrNull()
+                ?: continue
+            try {
+                if (isDirectMedia(serverUrl)) {
+                    emit(newExtractorLink(name, "Sakunime", serverUrl, INFER_TYPE) {
+                        this.referer = "$mainUrl/"
+                        this.quality = Qualities.Unknown.value
+                    })
+                } else {
+                    loadExtractor(serverUrl, "$mainUrl/", subtitleCallback, emit)
+                }
+            } catch (_: Exception) {
             }
         }
 
