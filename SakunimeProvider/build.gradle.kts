@@ -1,7 +1,7 @@
-version = 8
+version = 9
 
 cloudstream {
-    description = "Sakunime anime provider rebuilt with direct anime feed parsing"
+    description = "Sakunime provider rebuilt from verified current page structure"
     language = "id"
     authors = listOf("wdysln9-ux")
     status = 1
