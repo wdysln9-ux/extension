@@ -206,10 +206,12 @@ class SakunimeProvider : MainAPI() {
             .getOrNull() ?: return false
         val episode = root.obj("data") ?: return false
         var found = false
+        var emittedCount = 0
         val seenUrls = mutableSetOf<String>()
 
         val emit: (ExtractorLink) -> Unit = {
             found = true
+            emittedCount++
             callback(it)
         }
 
@@ -223,9 +225,9 @@ class SakunimeProvider : MainAPI() {
                 return
             }
 
-            var emittedBefore = found
+            val emittedBefore = emittedCount
             runCatching { loadExtractor(url, "$mainUrl/", subtitleCallback, emit) }
-            if (found == emittedBefore) {
+            if (emittedCount == emittedBefore) {
                 // Keep unsupported embed hosts visible in CloudStream instead of silently
                 // returning an empty server list. Playback still depends on host support.
                 emit(newExtractorLink(name, "Sakunime • $label (Embed)", url, INFER_TYPE) {
