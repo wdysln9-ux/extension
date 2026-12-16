@@ -1,7 +1,9 @@
 version = 10
 
-// Sakunime Kotlin sources are intentionally placed directly in src/main.
-kotlin.sourceSets.getByName("main").kotlin.srcDir("src/main")
+// Include Kotlin files stored directly in src/main.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    source("src/main")
+}
 
 cloudstream {
     description = "Sakunime provider rebuilt from verified current page structure"
