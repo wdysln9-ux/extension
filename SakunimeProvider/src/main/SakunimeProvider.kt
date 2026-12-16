@@ -148,7 +148,7 @@ class SakunimeProvider : MainAPI() {
                     ?: Regex("""episode[- ]?(\d+)""", RegexOption.IGNORE_CASE)
                         .find(episodeId)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: return@mapNotNull null
-                newEpisode("sm~$episodeId", fix = false) {
+                newEpisode("$mainUrl/watch/sm~$episodeId") {
                     name = "Episode $number"
                     episode = number
                 }
@@ -244,8 +244,9 @@ class SakunimeProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val episodeId = data.removePrefix("sm~")
-            .takeIf { data.startsWith("sm~") && it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
+        val episodePath = data.substringBefore("?").trimEnd('/').substringAfterLast("/")
+        val episodeId = episodePath.removePrefix("sm~")
+            .takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
             ?: return false
 
         val root = runCatching { api("episode/${URLEncoder.encode(episodeId, "UTF-8")}") }
