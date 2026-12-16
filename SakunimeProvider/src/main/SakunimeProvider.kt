@@ -148,7 +148,7 @@ class SakunimeProvider : MainAPI() {
                     ?: Regex("""episode[- ]?(\d+)""", RegexOption.IGNORE_CASE)
                         .find(episodeId)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: return@mapNotNull null
-                newEpisode("sm~$episodeId") {
+                newEpisode("sm~$episodeId", fix = false) {
                     name = "Episode $number"
                     episode = number
                 }
