@@ -263,7 +263,7 @@ class SakunimeProvider : MainAPI() {
 
         suspend fun resolveServer(url: String, label: String) {
             if (!seenUrls.add(url)) return
-            if (url.matches(Regex("""(?i)^https?://(?:www\\.)?sametv\\.online/embed/[a-f0-9]{16,64}/?$"""))) {
+            if (url.matches(Regex("""(?i)^https?://(?:www\.)?sametv\.online/embed/[a-f0-9]{16,64}/?$"""))) {
                 val before = emittedCount
                 val resolved = resolveVipEmbed(url, label, emit)
                 if (resolved > 0) return
