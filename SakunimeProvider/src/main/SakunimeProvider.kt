@@ -172,18 +172,23 @@ class SakunimeProvider : MainAPI() {
         }
     }
 
-    private fun JsonObject.serverIds(): List<String> {
+    private fun JsonObject.serverEntries(): List<Pair<String, String>> {
         val server = obj("server") ?: return emptyList()
         val qualities = server.array("qualities") ?: return emptyList()
         return qualities.flatMap { quality ->
             if (!quality.isJsonObject) return@flatMap emptyList()
-            quality.asJsonObject.array("serverList")?.mapNotNull { item ->
+            val qualityRow = quality.asJsonObject
+            val qualityName = qualityRow.get("title").stringOrNull()
+            qualityRow.array("serverList")?.mapNotNull { item ->
                 if (!item.isJsonObject) return@mapNotNull null
-                item.asJsonObject.get("serverId").stringOrNull()
+                val row = item.asJsonObject
+                val id = row.get("serverId").stringOrNull() ?: return@mapNotNull null
+                val title = row.get("title").stringOrNull() ?: "Server"
+                val label = if (qualityName.isNullOrBlank() || qualityName.equals("unknown", true)) title else "$title ($qualityName)"
+                id to label
             } ?: emptyList()
-        }.distinct()
+        }.distinctBy { it.first }
     }
-
     private fun isDirectMedia(url: String): Boolean =
         url.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))
 
@@ -201,46 +206,47 @@ class SakunimeProvider : MainAPI() {
             .getOrNull() ?: return false
         val episode = root.obj("data") ?: return false
         var found = false
+        val seenUrls = mutableSetOf<String>()
 
         val emit: (ExtractorLink) -> Unit = {
             found = true
             callback(it)
         }
 
-        val defaultUrl = episode.get("defaultStreamingUrl").stringOrNull()
-        if (!defaultUrl.isNullOrBlank()) {
-            try {
-                if (isDirectMedia(defaultUrl)) {
-                    emit(newExtractorLink(name, "Sakunime", defaultUrl, INFER_TYPE) {
-                        this.referer = "$mainUrl/"
-                        this.quality = Qualities.Unknown.value
-                    })
-                } else {
-                    loadExtractor(defaultUrl, "$mainUrl/", subtitleCallback, emit)
-                }
-            } catch (_: Exception) {
+        suspend fun resolveServer(url: String, label: String) {
+            if (!seenUrls.add(url)) return
+            if (isDirectMedia(url)) {
+                emit(newExtractorLink(name, "Sakunime • $label", url, INFER_TYPE) {
+                    this.referer = "$mainUrl/"
+                    this.quality = Qualities.Unknown.value
+                })
+                return
+            }
+
+            var emittedBefore = found
+            runCatching { loadExtractor(url, "$mainUrl/", subtitleCallback, emit) }
+            if (found == emittedBefore) {
+                // Keep unsupported embed hosts visible in CloudStream instead of silently
+                // returning an empty server list. Playback still depends on host support.
+                emit(newExtractorLink(name, "Sakunime • $label (Embed)", url, INFER_TYPE) {
+                    this.referer = "$mainUrl/"
+                    this.quality = Qualities.Unknown.value
+                })
             }
         }
 
-        for (serverId in episode.serverIds()) {
+        val defaultUrl = episode.get("defaultStreamingUrl").stringOrNull()
+        if (!defaultUrl.isNullOrBlank()) {
+            resolveServer(defaultUrl, "Server Utama")
+        }
+
+        for ((serverId, serverLabel) in episode.serverEntries()) {
             val serverRoot = runCatching {
                 api("server/${URLEncoder.encode(serverId, "UTF-8")}")
             }.getOrNull() ?: continue
-            val serverUrl = serverRoot.obj("data")?.get("url").stringOrNull()
-                ?: continue
-            try {
-                if (isDirectMedia(serverUrl)) {
-                    emit(newExtractorLink(name, "Sakunime", serverUrl, INFER_TYPE) {
-                        this.referer = "$mainUrl/"
-                        this.quality = Qualities.Unknown.value
-                    })
-                } else {
-                    loadExtractor(serverUrl, "$mainUrl/", subtitleCallback, emit)
-                }
-            } catch (_: Exception) {
-            }
+            val serverUrl = serverRoot.obj("data")?.get("url").stringOrNull() ?: continue
+            resolveServer(serverUrl, serverLabel)
         }
-
         return found
     }
 }
