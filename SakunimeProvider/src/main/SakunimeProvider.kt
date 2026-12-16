@@ -182,7 +182,16 @@ class SakunimeProvider : MainAPI() {
             qualityRow.array("serverList")?.mapNotNull { item ->
                 if (!item.isJsonObject) return@mapNotNull null
                 val row = item.asJsonObject
-                val id = row.get("serverId").stringOrNull() ?: return@mapNotNull null
+                val rawId = row.get("serverId").stringOrNull() ?: return@mapNotNull null
+                // Sakunime's frontend removes the "sms~" wrapper before calling /server/{id}.
+                val id = rawId.trim().let { value ->
+                    when {
+                        value.startsWith("sms~", true) -> value.substring(4)
+                        value.startsWith("sm~", true) -> value.substring(3)
+                        else -> value
+                    }
+                }.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
+                    ?: return@mapNotNull null
                 val title = row.get("title").stringOrNull() ?: "Server"
                 val label = if (qualityName.isNullOrBlank() || qualityName.equals("unknown", true)) title else "$title ($qualityName)"
                 id to label
