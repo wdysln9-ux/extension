@@ -47,7 +47,7 @@ class SakunimeProvider : MainAPI() {
         get(key)?.takeIf { it.isJsonArray }?.asJsonArray
 
     private suspend fun apiAt(prefix: String, path: String): JsonObject {
-        val response = app.get("\${mainUrl}/\${prefix}/\${path}", headers = headers)
+        val response = app.get("${mainUrl}/${prefix}/${path}", headers = headers)
         val root = runCatching { JsonParser.parseString(response.text).asJsonObject }
             .getOrElse { throw ErrorLoadingException("Respons Sakunime bukan JSON yang valid") }
         if (root.get("status").stringOrNull() != "success") {
@@ -213,7 +213,7 @@ class SakunimeProvider : MainAPI() {
         if (!slug.matches(Regex("[a-zA-Z0-9-]{1,180}"))) return false
 
         val serverRoot = runCatching {
-            apiAt("sanka-en", "servers/\${URLEncoder.encode(slug, "UTF-8")}?ep=\${episodeNumber}")
+            apiAt("sanka-en", "servers/${URLEncoder.encode(slug, "UTF-8")}?ep=${episodeNumber}")
         }.getOrElse { return false }
         val serverRows = serverRoot.obj("data")?.array("list") ?: return false
         var found = false
@@ -226,17 +226,17 @@ class SakunimeProvider : MainAPI() {
             val type = server.get("type").stringOrNull()?.lowercase()
                 ?.takeIf { it == "sub" || it == "dub" } ?: continue
             val serverName = server.get("name").stringOrNull() ?: serverId
-            if (!seen.add("\${serverId}|\${type}")) continue
+            if (!seen.add("${serverId}|${type}")) continue
 
             val streamRoot = runCatching {
                 apiAt(
                     "sanka-en",
-                    "stream/\${URLEncoder.encode(slug, "UTF-8")}?ep=\${episodeNumber}&server=\${URLEncoder.encode(serverId, "UTF-8")}&type=\${type}"
+                    "stream/${URLEncoder.encode(slug, "UTF-8")}?ep=${episodeNumber}&server=${URLEncoder.encode(serverId, "UTF-8")}&type=${type}"
                 )
             }.getOrNull() ?: continue
             val stream = streamRoot.obj("data") ?: continue
             val streamUrl = stream.get("url").stringOrNull() ?: continue
-            val label = "\${serverName} • \${type.uppercase()}"
+            val label = "${serverName} • ${type.uppercase()}"
 
             val tracks = stream.array("tracks") ?: JsonArray()
             for (track in tracks) {
@@ -246,18 +246,18 @@ class SakunimeProvider : MainAPI() {
                 val language = subtitle.get("label").stringOrNull()
                     ?: subtitle.get("lang").stringOrNull()
                     ?: "Subtitle"
-                val subtitleUrl = if (file.startsWith("http", true)) file else "\${mainUrl}\${file}"
+                val subtitleUrl = if (file.startsWith("http", true)) file else "${mainUrl}${file}"
                 subtitleCallback(SubtitleFile(language, subtitleUrl))
             }
 
             if (isDirectMedia(streamUrl)) {
                 callback(newExtractorLink(name, "Sakunime • Server 1 • $label", streamUrl, INFER_TYPE) {
-                    this.referer = "\${mainUrl}/"
+                    this.referer = "${mainUrl}/"
                     this.quality = Qualities.Unknown.value
                 })
                 found = true
             } else {
-                runCatching { loadExtractor(streamUrl, "\${mainUrl}/", subtitleCallback, callback) }
+                runCatching { loadExtractor(streamUrl, "${mainUrl}/", subtitleCallback, callback) }
                 found = true
             }
         }
