@@ -355,14 +355,14 @@
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/SakunimeProvider.cs3",
         "status": 1,
-        "version": 14,
+        "version": 16,
         "name": "SakunimeProvider",
         "internalName": "SakunimeProvider",
         "authors": [
             "wdysln9-ux"
         ],
         "description": "Sakunime provider using the live SankaAnime API for listings, details and streams",
-        "fileSize": 24625,
+        "fileSize": 24869,
         "repositoryUrl": "https://github.com/wdysln9-ux/extension",
         "language": "id",
         "tvTypes": [
@@ -372,7 +372,7 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=sakunime.com&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-43a2198fab4daf40411ed253b47b394fe46ac0d8ebdb3aa30cb12cb76f5c0c99"
+        "fileHash": "sha256-2513a02d5349ff04b0cc067cd3e5e3a24b76d5b77c006ca007c9d3aa3ba984fa"
     },
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/SamehadakuProvider.cs3",
