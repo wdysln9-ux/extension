@@ -201,11 +201,11 @@ class SakunimeProvider : MainAPI() {
                 ?: document.selectFirst("img")
         )
 
-        val plot = cleanTitle(
+        val plot = (
             document.selectFirst("#tpSynopsis")?.text()
                 ?: document.selectFirst(".tp-synopsis")?.text()
                 ?: document.selectFirst("meta[name=description]")?.attr("content")
-        ).ifBlank { null }
+        )?.let(::cleanTitle)?.takeIf { it.isNotBlank() }
 
         val typeLabel = document.select(".tp-info-row").firstOrNull {
             it.selectFirst("span")?.text()?.equals("Tipe", true) == true
@@ -250,7 +250,7 @@ class SakunimeProvider : MainAPI() {
         // Film/OVA kadang hanya menampilkan tombol Tonton Eps tanpa daftar episode.
         val firstWatch = watchUrl(document.selectFirst("a.tp-cta[href*='/watch/']")?.attr("href"))
         if (firstWatch != null) {
-            return newMovieLoadResponse(title, firstWatch, tvType, firstWatch) {
+            return newMovieLoadResponse(title, pageUrl, tvType, firstWatch) {
                 posterUrl = poster
                 this.plot = plot
             }
