@@ -1,4 +1,4 @@
-version = 9
+version = 10
 
 // Sakunime Kotlin sources are intentionally placed directly in src/main.
 android.sourceSets.getByName("main").java.srcDir("src/main")
