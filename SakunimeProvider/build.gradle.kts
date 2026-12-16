@@ -1,4 +1,4 @@
-version = 11
+version = 12
 
 // Include Kotlin files stored directly in src/main.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -6,7 +6,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 }
 
 cloudstream {
-    description = "Sakunime provider rebuilt from verified current page structure"
+    description = "Sakunime provider using the live SankaAnime API for listings, details and streams"
     language = "id"
     authors = listOf("wdysln9-ux")
     status = 1
