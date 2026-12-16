@@ -124,7 +124,7 @@ class SakunimeProvider : MainAPI() {
         val animeId = animeIdFromUrl(url)
             ?: throw ErrorLoadingException("ID anime Sakunime tidak valid")
 
-        val root = api("anime/\${URLEncoder.encode(animeId, "UTF-8")}")
+        val root = api("anime/${URLEncoder.encode(animeId, "UTF-8")}")
         val data = root.obj("data")
             ?: throw ErrorLoadingException("Detail anime Sakunime kosong")
 
@@ -197,7 +197,7 @@ class SakunimeProvider : MainAPI() {
             .takeIf { data.startsWith("sm~") && it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
             ?: return false
 
-        val root = runCatching { api("episode/\${URLEncoder.encode(episodeId, "UTF-8")}") }
+        val root = runCatching { api("episode/${URLEncoder.encode(episodeId, "UTF-8")}") }
             .getOrNull() ?: return false
         val episode = root.obj("data") ?: return false
         var found = false
@@ -224,7 +224,7 @@ class SakunimeProvider : MainAPI() {
 
         for (serverId in episode.serverIds()) {
             val serverRoot = runCatching {
-                api("server/\${URLEncoder.encode(serverId, "UTF-8")}")
+                api("server/${URLEncoder.encode(serverId, "UTF-8")}")
             }.getOrNull() ?: continue
             val serverUrl = serverRoot.obj("data")?.get("url").stringOrNull()
                 ?: continue
