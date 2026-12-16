@@ -13,55 +13,68 @@ class SakunimeProvider : MainAPI() {
     override var lang = "id"
     override val hasMainPage = true
     override val hasQuickSearch = true
-    override val instantLinkLoading = true
+    override val instantLinkLoading = false
     override val supportedTypes = setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA)
 
     override val mainPage = mainPageOf(
-        "$mainUrl/anime/" to "Anime Terbaru"
+        "$mainUrl/anime/" to "Semua Anime",
+        "$mainUrl/anime/ongoing/" to "Ongoing",
+        "$mainUrl/anime/completed/" to "Completed"
     )
 
     private val headers = mapOf(
-        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language" to "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
         "Referer" to "$mainUrl/"
     )
 
-    private val blockedSlugs = setOf("ongoing", "completed", "genre", "jadwal", "page", "search")
-
     private fun absolute(raw: String?): String? {
         val value = raw?.trim().orEmpty()
-        if (value.isBlank() || value == "#" || value.startsWith("javascript:", true) || value.startsWith("data:", true)) return null
+        if (value.isBlank() || value == "#" ||
+            value.startsWith("javascript:", true) ||
+            value.startsWith("data:", true) ||
+            value.startsWith("mailto:", true)
+        ) return null
+
         return try {
             val resolved = URI(mainUrl).resolve(value)
-            if (resolved.scheme != "http" && resolved.scheme != "https") null else resolved.toString()
+            if (resolved.scheme !in listOf("http", "https")) null else resolved.toString()
         } catch (_: Exception) {
             null
         }
     }
 
+    private fun isSakunimeUrl(url: String): Boolean {
+        return try {
+            URI(url).host.equals(URI(mainUrl).host, ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // Sakunime sekarang memakai ID seperti sm~slug dan si~angka pada URL detail.
     private fun animeUrl(raw: String?): String? {
         val url = absolute(raw) ?: return null
+        if (!isSakunimeUrl(url)) return null
+
         return try {
-            val uri = URI(url)
-            if (!uri.host.equals(URI(mainUrl).host, ignoreCase = true)) return null
-            val parts = uri.path.split("/").filter { it.isNotBlank() }
-            if (parts.size != 2 || !parts[0].equals("anime", true)) return null
-            val slug = parts[1].substringBefore("?")
-            if (slug.isBlank() || slug.lowercase() in blockedSlugs) return null
-            "$mainUrl/anime/$slug/"
+            val path = URI(url).path.trimEnd('/')
+            val parts = path.split('/').filter { it.isNotBlank() }
+            if (parts.size == 2 && parts[0].equals("anime", true)) url.substringBefore('#')
+            else null
         } catch (_: Exception) {
             null
         }
     }
 
+    // URL episode Sakunime memakai /watch/ dan dapat memiliki beberapa segmen ID.
     private fun watchUrl(raw: String?): String? {
         val url = absolute(raw) ?: return null
+        if (!isSakunimeUrl(url)) return null
+
         return try {
-            val uri = URI(url)
-            if (!uri.host.equals(URI(mainUrl).host, ignoreCase = true)) return null
-            val parts = uri.path.split("/").filter { it.isNotBlank() }
-            if (parts.size == 2 && parts[0].equals("watch", true)) url else null
+            if (URI(url).path.startsWith("/watch/")) url.substringBefore('#') else null
         } catch (_: Exception) {
             null
         }
@@ -72,8 +85,10 @@ class SakunimeProvider : MainAPI() {
         val raw = listOf(
             "data-src", "data-lazy-src", "data-original", "data-original-src",
             "data-lazy", "src"
-        ).asSequence().map { element.attr(it).trim() }
-            .firstOrNull { it.isNotBlank() && !it.startsWith("data:") }
+        ).asSequence()
+            .map { element.attr(it).trim() }
+            .firstOrNull { it.isNotBlank() && !it.startsWith("data:", true) }
+
         if (!raw.isNullOrBlank()) return absolute(raw)
 
         val style = element.attr("style")
@@ -89,51 +104,25 @@ class SakunimeProvider : MainAPI() {
             .trim()
     }
 
-    private fun titleFrom(anchor: Element, card: Element?): String {
-        val candidates = mutableListOf<String>()
-        candidates += anchor.attr("title")
-        candidates += anchor.attr("aria-label")
-        candidates += anchor.attr("data-title")
-        candidates += anchor.attr("data-name")
-        candidates += anchor.text()
-        anchor.selectFirst("img")?.let { candidates += it.attr("alt") }
-
-        card?.let { parent ->
-            candidates += parent.attr("data-title")
-            candidates += parent.attr("data-name")
-            parent.select("h1, h2, h3, h4, .title, .anime-title, [class*=title], [title]").forEach {
-                candidates += it.text()
-                candidates += it.attr("title")
-            }
-            parent.select("img[alt]").forEach { candidates += it.attr("alt") }
-        }
-
-        return candidates.asSequence().map(::cleanTitle)
-            .firstOrNull { it.isNotBlank() && it.length > 1 }
-            .orEmpty()
-    }
-
-    private fun cardFor(anchor: Element): Element {
-        var current = anchor
-        repeat(7) {
-            val parent = current.parent() ?: return current
-            val hasAnimeLink = parent.select("a[href]").any { animeUrl(it.attr("href")) != null }
-            val hasTitle = parent.select("h1, h2, h3, h4, .title, .anime-title, img[alt]").isNotEmpty()
-            if (hasAnimeLink && (hasTitle || parent.select("img").isNotEmpty())) return parent
-            current = parent
-        }
-        return current
-    }
-
     private fun parseCard(anchor: Element): SearchResponse? {
         val detailUrl = animeUrl(anchor.attr("href")) ?: return null
-        val card = cardFor(anchor)
-        val title = titleFrom(anchor, card)
+        val card = if (anchor.hasClass("acard")) anchor else {
+            anchor.parents().firstOrNull { it.hasClass("acard") } ?: anchor
+        }
+
+        val title = cleanTitle(
+            card.selectFirst(".acard-title")?.text()
+                ?: card.attr("data-title")
+                ?: card.selectFirst("img")?.attr("data-title")
+                ?: card.selectFirst("img")?.attr("alt")
+                ?: anchor.attr("title")
+                ?: anchor.text()
+        )
         if (title.isBlank()) return null
 
-        val image = anchor.selectFirst("img") ?: card.selectFirst("img")
-        val poster = imageUrl(image)
-        val type = if (title.contains("movie", true) || detailUrl.contains("-movie", true)) {
+        val poster = imageUrl(card.selectFirst("img.acard-poster") ?: card.selectFirst("img"))
+        val cardText = card.text()
+        val type = if (cardText.contains("ANIME MOVIE", true) || title.contains("movie", true)) {
             TvType.AnimeMovie
         } else {
             TvType.Anime
@@ -145,78 +134,60 @@ class SakunimeProvider : MainAPI() {
     }
 
     private fun parseListing(document: Document): List<SearchResponse> {
-        val found = linkedMapOf<String, SearchResponse>()
-        // Kartu seri Sakunime menggunakan tautan /anime/{slug}; jangan mengambil tautan watch.
-        document.select("a[href]").forEach { anchor ->
+        val results = linkedMapOf<String, SearchResponse>()
+
+        // Kartu anime aktual memakai <a class="acard" href="/anime/...">.
+        document.select("a.acard[href], a[href*='/anime/']").forEach { anchor ->
             val result = parseCard(anchor) ?: return@forEach
-            found.putIfAbsent(result.url, result)
+            results.putIfAbsent(result.url, result)
         }
 
-        // Sebagian template meletakkan URL detail pada data-href, bukan href.
+        // Beberapa section memakai data-anime atau data-href pada kartu.
         document.select("[data-href], [data-url]").forEach { element ->
             val raw = element.attr("data-href").ifBlank { element.attr("data-url") }
             val detailUrl = animeUrl(raw) ?: return@forEach
-            val title = titleFrom(element, element)
+            val card = element.parents().firstOrNull { it.hasClass("acard") } ?: element
+            val title = cleanTitle(
+                card.selectFirst(".acard-title")?.text()
+                    ?: element.attr("data-title")
+                    ?: element.attr("data-name")
+                    ?: card.selectFirst("img")?.attr("data-title")
+                    ?: card.selectFirst("img")?.attr("alt")
+            )
             if (title.isBlank()) return@forEach
-            val poster = imageUrl(element.selectFirst("img"))
-            found.putIfAbsent(detailUrl, newAnimeSearchResponse(title, detailUrl, TvType.Anime) {
+
+            val poster = imageUrl(card.selectFirst("img.acard-poster") ?: card.selectFirst("img"))
+            results.putIfAbsent(detailUrl, newAnimeSearchResponse(title, detailUrl, TvType.Anime) {
                 posterUrl = poster
             })
         }
 
-        return found.values.toList()
+        return results.values.toList()
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val pageUrl = if (page <= 1) "$mainUrl/anime/" else "$mainUrl/anime/page/$page/"
-        val first = app.get(pageUrl, headers = headers)
-        var results = parseListing(first.document)
+        val baseUrl = request.data.ifBlank { "$mainUrl/anime/" }.trimEnd('/')
+        val pageUrl = if (page <= 1) "$baseUrl/" else "$baseUrl/$page/"
+        val document = app.get(pageUrl, headers = headers).document
+        val results = parseListing(document)
+        val hasNext = document.select(".pagination a[href], a.page-btn[href]").isNotEmpty()
 
-        // Halaman utama kadang memuat feed episode terbaru dengan tautan seri.
-        if (results.isEmpty() && page == 1) {
-            val home = app.get("$mainUrl/", headers = headers).document
-            results = parseListing(home)
-        }
-
-        return newHomePageResponse(request.name, results, hasNext = results.isNotEmpty())
+        return newHomePageResponse(request.name, results, hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         if (query.isBlank()) return emptyList()
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
         val document = app.get("$mainUrl/search/$encoded/", headers = headers).document
         return parseListing(document)
     }
 
-    private fun episodeNumber(label: String, url: String): Int? {
-        val pattern = Regex("""(?i)(?:episode|eps?|ep)\s*[-:#.]?\s*(\d+(?:\.\d+)?)""")
-        return (pattern.find(label)?.groupValues?.getOrNull(1)
-            ?: pattern.find(url)?.groupValues?.getOrNull(1))
-            ?.toDoubleOrNull()?.toInt()
-    }
-
-    private fun parseEpisodes(document: Document): List<Episode> {
-        return document.select("a.watch-eprow[href], .episode-list a[href], a[href*='/watch/']")
-            .mapNotNull { anchor ->
-                val url = watchUrl(anchor.attr("href")) ?: return@mapNotNull null
-                val label = cleanTitle(anchor.attr("title").ifBlank { anchor.text() })
-                val number = episodeNumber(label, url)
-                if (number == null) return@mapNotNull null
-                newEpisode(url) {
-                    name = label.ifBlank { "Episode $number" }
-                    episode = number
-                }
-            }
-            .distinctBy { it.data }
-            .sortedBy { it.episode ?: Int.MAX_VALUE }
-    }
-
     override suspend fun load(url: String): LoadResponse {
-        val pageUrl = animeUrl(url) ?: absolute(url) ?: throw ErrorLoadingException("URL Sakunime tidak valid")
+        val pageUrl = animeUrl(url) ?: throw ErrorLoadingException("URL anime Sakunime tidak valid")
         val document = app.get(pageUrl, headers = headers).document
 
         val title = cleanTitle(
-            document.selectFirst("h1")?.text()
+            document.selectFirst("h1.tp-title")?.text()
                 ?: document.selectFirst("meta[property=og:title]")?.attr("content")
                 ?: document.title().substringBefore("|").substringBefore("- Sakunime")
         )
@@ -225,23 +196,67 @@ class SakunimeProvider : MainAPI() {
         val poster = absolute(
             document.selectFirst("meta[property=og:image]")?.attr("content")
                 ?: document.selectFirst("meta[name=twitter:image]")?.attr("content")
-        ) ?: imageUrl(document.selectFirst(".anime-poster img, .poster img, img"))
+        ) ?: imageUrl(
+            document.selectFirst(".tp-poster img, .tp-cover img, .tp-side img, .tp-hero img")
+                ?: document.selectFirst("img")
+        )
 
-        val plot = document.selectFirst(".synopsis, .description, .entry-content, .anime-description, [class*=synopsis]")?.text()
-            ?: document.selectFirst("meta[name=description]")?.attr("content")
+        val plot = cleanTitle(
+            document.selectFirst("#tpSynopsis")?.text()
+                ?: document.selectFirst(".tp-synopsis")?.text()
+                ?: document.selectFirst("meta[name=description]")?.attr("content")
+        ).ifBlank { null }
 
-        val episodes = parseEpisodes(document)
-        if (episodes.isEmpty()) {
-            return newMovieLoadResponse(title, pageUrl, TvType.AnimeMovie, pageUrl) {
+        val typeLabel = document.select(".tp-info-row").firstOrNull {
+            it.selectFirst("span")?.text()?.equals("Tipe", true) == true
+        }?.selectFirst("b")?.text().orEmpty()
+
+        val episodes = document.select(".tp-eplist a.tp-ep[href], a.tp-ep[href]")
+            .mapNotNull { anchor ->
+                val episodeLink = watchUrl(anchor.attr("href")) ?: return@mapNotNull null
+                val numberText = anchor.selectFirst(".tp-ep-num")?.text()
+                    ?: anchor.attr("data-ep-key")
+                    ?: anchor.text()
+                val number = Regex("""\d+(?:\.\d+)?""").find(numberText)
+                    ?.value?.toDoubleOrNull()?.toInt()
+                    ?: return@mapNotNull null
+                val episodeTitle = cleanTitle(
+                    anchor.selectFirst(".tp-ep-title")?.text()
+                        ?: anchor.attr("title")
+                        ?: anchor.text()
+                ).ifBlank { "Episode $number" }
+
+                newEpisode(episodeLink) {
+                    name = episodeTitle
+                    episode = number
+                }
+            }
+            .distinctBy { it.data }
+            .sortedBy { it.episode ?: Int.MAX_VALUE }
+
+        val tvType = when {
+            typeLabel.contains("OVA", true) -> TvType.OVA
+            typeLabel.contains("Movie", true) || typeLabel.contains("Film", true) -> TvType.AnimeMovie
+            else -> TvType.Anime
+        }
+
+        if (episodes.isNotEmpty()) {
+            return newTvSeriesLoadResponse(title, pageUrl, tvType, episodes) {
                 posterUrl = poster
                 this.plot = plot
             }
         }
 
-        return newTvSeriesLoadResponse(title, pageUrl, TvType.Anime, episodes) {
-            posterUrl = poster
-            this.plot = plot
+        // Film/OVA kadang hanya menampilkan tombol Tonton Eps tanpa daftar episode.
+        val firstWatch = watchUrl(document.selectFirst("a.tp-cta[href*='/watch/']")?.attr("href"))
+        if (firstWatch != null) {
+            return newMovieLoadResponse(title, firstWatch, tvType, firstWatch) {
+                posterUrl = poster
+                this.plot = plot
+            }
         }
+
+        throw ErrorLoadingException("Daftar episode Sakunime tidak ditemukan pada halaman ini")
     }
 
     override suspend fun loadLinks(
@@ -250,27 +265,37 @@ class SakunimeProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val episodeUrl = watchUrl(data) ?: absolute(data) ?: return false
+        val episodeUrl = watchUrl(data) ?: return false
         val document = app.get(episodeUrl, headers = headers).document
         var found = false
 
+        // Subtitle yang memang dicantumkan pada halaman episode.
         document.select("track[src]").forEach { track ->
-            val subtitle = absolute(track.attr("src")) ?: return@forEach
+            val subtitleUrl = absolute(track.attr("src")) ?: return@forEach
             val language = track.attr("label").ifBlank {
                 track.attr("srclang").ifBlank { "Subtitle" }
             }
-            subtitleCallback(SubtitleFile(language, subtitle))
+            subtitleCallback(SubtitleFile(language, subtitleUrl))
         }
 
-        val defaultPlayer = absolute(document.selectFirst("#playerShell")?.attr("data-default"))
-        val candidates = (listOfNotNull(defaultPlayer) +
-            document.select("iframe[src], video[src], video source[src], source[src]")
-                .mapNotNull { absolute(it.attr("src")) })
-            .distinct()
+        // Sakunime menaruh player aktif pada data-default milik #playerShell.
+        // Jangan menebak token server alternatif; gunakan URL embed yang benar-benar
+        // diberikan oleh halaman episode dan biarkan extractor Cloudstream menanganinya.
+        val playerShell = document.selectFirst("#playerShell")
+        val candidates = buildList {
+            absolute(playerShell?.attr("data-default"))?.let { add(it) }
+            document.select(
+                "#playerShell iframe[src], .player-frame iframe[src], " +
+                    ".player-frame video[src], .player-frame video source[src], " +
+                    "iframe[src], video[src], video source[src], source[src]"
+            ).forEach { element ->
+                absolute(element.attr("src"))?.let { add(it) }
+            }
+        }.distinct().filter { it != episodeUrl }
 
         candidates.forEach { candidate ->
             try {
-                if (candidate.matches(Regex("""(?i).+\.(m3u8|mp4|mpd)(\?.*)?$"""))) {
+                if (candidate.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))) {
                     callback(newExtractorLink(name, "Sakunime", candidate, INFER_TYPE) {
                         this.referer = episodeUrl
                         this.quality = Qualities.Unknown.value
@@ -281,9 +306,10 @@ class SakunimeProvider : MainAPI() {
                     found = true
                 }
             } catch (_: Exception) {
-                // Lanjutkan ke embed berikutnya jika satu server gagal.
+                // Satu embed gagal tidak boleh menghentikan pemeriksaan embed lain.
             }
         }
+
         return found
     }
 }
