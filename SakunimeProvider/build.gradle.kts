@@ -1,4 +1,4 @@
-version = 16
+version = 17
 
 // Include Kotlin files stored directly in src/main.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
