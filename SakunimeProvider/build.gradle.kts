@@ -1,5 +1,8 @@
 version = 9
 
+// Sakunime Kotlin sources are intentionally placed directly in src/main.
+android.sourceSets.getByName("main").java.srcDir("src/main")
+
 cloudstream {
     description = "Sakunime provider rebuilt from verified current page structure"
     language = "id"
