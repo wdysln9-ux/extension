@@ -7,6 +7,7 @@ import com.google.gson.JsonParser
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import java.net.URLEncoder
+import java.net.URLDecoder
 
 class SakunimeProvider : MainAPI() {
     override var mainUrl = "https://sakunime.com"
@@ -45,8 +46,8 @@ class SakunimeProvider : MainAPI() {
     private fun JsonObject.array(key: String): JsonArray? =
         get(key)?.takeIf { it.isJsonArray }?.asJsonArray
 
-    private suspend fun api(path: String): JsonObject {
-        val response = app.get("$mainUrl/sanka-anime/$path", headers = headers)
+    private suspend fun apiAt(prefix: String, path: String): JsonObject {
+        val response = app.get("\${mainUrl}/\${prefix}/\${path}", headers = headers)
         val root = runCatching { JsonParser.parseString(response.text).asJsonObject }
             .getOrElse { throw ErrorLoadingException("Respons Sakunime bukan JSON yang valid") }
         if (root.get("status").stringOrNull() != "success") {
@@ -55,6 +56,8 @@ class SakunimeProvider : MainAPI() {
         }
         return root
     }
+
+    private suspend fun api(path: String): JsonObject = apiAt("sanka-anime", path)
 
     private fun typeFrom(raw: String?): TvType {
         val value = raw.orEmpty().lowercase()
@@ -148,7 +151,7 @@ class SakunimeProvider : MainAPI() {
                     ?: Regex("""episode[- ]?(\d+)""", RegexOption.IGNORE_CASE)
                         .find(episodeId)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: return@mapNotNull null
-                newEpisode("$mainUrl/watch/sm~$episodeId") {
+                newEpisode("$mainUrl/watch/hi~${URLEncoder.encode(title, "UTF-8")}~$number") {
                     name = "Episode $number"
                     episode = number
                 }
@@ -172,69 +175,6 @@ class SakunimeProvider : MainAPI() {
         }
     }
 
-    private fun JsonObject.serverEntries(): List<Pair<String, String>> {
-        val server = obj("server") ?: return emptyList()
-        val qualities = server.array("qualities") ?: return emptyList()
-        return qualities.flatMap { quality ->
-            if (!quality.isJsonObject) return@flatMap emptyList()
-            val qualityRow = quality.asJsonObject
-            val qualityName = qualityRow.get("title").stringOrNull()
-            qualityRow.array("serverList")?.mapNotNull { item ->
-                if (!item.isJsonObject) return@mapNotNull null
-                val row = item.asJsonObject
-                val rawId = row.get("serverId").stringOrNull() ?: return@mapNotNull null
-                // Sakunime's frontend removes the "sms~" wrapper before calling /server/{id}.
-                val id = rawId.trim().let { value ->
-                    when {
-                        value.startsWith("sms~", true) -> value.substring(4)
-                        value.startsWith("sm~", true) -> value.substring(3)
-                        else -> value
-                    }
-                }.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
-                    ?: return@mapNotNull null
-                val title = row.get("title").stringOrNull() ?: "Server"
-                val label = if (qualityName.isNullOrBlank() || qualityName.equals("unknown", true)) title else "$title ($qualityName)"
-                id to label
-            } ?: emptyList()
-        }.distinctBy { it.first }
-    }
-    private suspend fun resolveVipEmbed(
-        embedUrl: String,
-        label: String,
-        callback: (ExtractorLink) -> Unit
-    ): Int {
-        val encoded = URLEncoder.encode(embedUrl, "UTF-8")
-        val root = runCatching { api("vip?u=$encoded") }.getOrNull() ?: return 0
-        val data = root.obj("data") ?: return 0
-        var emitted = 0
-        val sources = data.array("sources") ?: JsonArray()
-        for (item in sources) {
-            if (!item.isJsonObject) continue
-            val row = item.asJsonObject
-            val qualityName = row.get("quality").stringOrNull() ?: label
-            val streamUrl = row.get("url").stringOrNull() ?: continue
-            if (!isDirectMedia(streamUrl)) continue
-            val quality = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
-                .find(qualityName)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: Qualities.Unknown.value
-            callback(newExtractorLink(name, "Sakunime • $label • $qualityName", streamUrl, INFER_TYPE) {
-                this.referer = "https://sametv.online/"
-                this.quality = quality
-            })
-            emitted++
-        }
-        if (emitted == 0) {
-            val hls = data.get("hls").stringOrNull()
-            if (!hls.isNullOrBlank() && isDirectMedia(hls)) {
-                callback(newExtractorLink(name, "Sakunime • $label • HLS", hls, INFER_TYPE) {
-                    this.referer = "https://sametv.online/"
-                    this.quality = Qualities.Unknown.value
-                })
-                emitted++
-            }
-        }
-        return emitted
-    }
     private fun isDirectMedia(url: String): Boolean =
         url.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))
 
@@ -244,61 +184,82 @@ class SakunimeProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        // Server 1 uses the hi~title~episode URL format.
         val episodePath = data.substringBefore("?").trimEnd('/').substringAfterLast("/")
-        val episodeId = episodePath.removePrefix("sm~")
-            .takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,220}")) }
-            ?: return false
-
-        val root = runCatching { api("episode/${URLEncoder.encode(episodeId, "UTF-8")}") }
+        val parts = runCatching { URLDecoder.decode(episodePath, "UTF-8").split("~") }
             .getOrNull() ?: return false
-        val episode = root.obj("data") ?: return false
+        if (parts.size < 3 || parts[0] != "hi") return false
+        val animeTitle = parts.subList(1, parts.size - 1).joinToString("~").trim()
+        val episodeNumber = parts.last().toIntOrNull()?.takeIf { it > 0 } ?: return false
+        if (animeTitle.isBlank()) return false
+
+        val encodedTitle = URLEncoder.encode(animeTitle, "UTF-8")
+        val searchRoot = runCatching { apiAt("sanka-en", "search?q=$encodedTitle") }
+            .getOrElse { return false }
+        val searchRows = searchRoot.obj("data")?.array("list") ?: return false
+        val normalizedTitle = animeTitle.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        val match = searchRows.mapNotNull { if (it.isJsonObject) it.asJsonObject else null }
+            .firstOrNull { row ->
+                listOfNotNull(
+                    row.get("title").stringOrNull(),
+                    row.get("jtitle").stringOrNull(),
+                    row.get("alt").stringOrNull()
+                ).any { candidate ->
+                    candidate.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim() == normalizedTitle
+                }
+            } ?: searchRows.firstOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return false
+        val slug = match.get("id").stringOrNull() ?: return false
+        if (!slug.matches(Regex("[a-zA-Z0-9-]{1,180}"))) return false
+
+        val serverRoot = runCatching {
+            apiAt("sanka-en", "servers/\${URLEncoder.encode(slug, "UTF-8")}?ep=\${episodeNumber}")
+        }.getOrElse { return false }
+        val serverRows = serverRoot.obj("data")?.array("list") ?: return false
         var found = false
-        var emittedCount = 0
-        val seenUrls = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
 
-        val emit: (ExtractorLink) -> Unit = {
-            found = true
-            emittedCount++
-            callback(it)
-        }
+        for (item in serverRows) {
+            if (!item.isJsonObject) continue
+            val server = item.asJsonObject
+            val serverId = server.get("id").stringOrNull() ?: continue
+            val type = server.get("type").stringOrNull()?.lowercase()
+                ?.takeIf { it == "sub" || it == "dub" } ?: continue
+            val serverName = server.get("name").stringOrNull() ?: serverId
+            if (!seen.add("\${serverId}|\${type}")) continue
 
-        suspend fun resolveServer(url: String, label: String) {
-            if (!seenUrls.add(url)) return
-            if (url.matches(Regex("""(?i)^https?://(?:www\.)?sametv\.online/embed/[a-f0-9]{16,64}/?$"""))) {
-                val before = emittedCount
-                val resolved = resolveVipEmbed(url, label, emit)
-                if (resolved > 0) return
-                if (emittedCount > before) return
-            }
-            if (isDirectMedia(url)) {
-                emit(newExtractorLink(name, "Sakunime • $label", url, INFER_TYPE) {
-                    this.referer = "$mainUrl/"
-                    this.quality = Qualities.Unknown.value
-                })
-                return
-            }
-
-            val emittedBefore = emittedCount
-            runCatching { loadExtractor(url, "$mainUrl/", subtitleCallback, emit) }
-            if (emittedCount == emittedBefore) {
-                emit(newExtractorLink(name, "Sakunime • $label (Embed)", url, INFER_TYPE) {
-                    this.referer = "$mainUrl/"
-                    this.quality = Qualities.Unknown.value
-                })
-            }
-        }
-
-        val defaultUrl = episode.get("defaultStreamingUrl").stringOrNull()
-        if (!defaultUrl.isNullOrBlank()) {
-            resolveServer(defaultUrl, "Server Utama")
-        }
-
-        for ((serverId, serverLabel) in episode.serverEntries()) {
-            val serverRoot = runCatching {
-                api("server/${URLEncoder.encode(serverId, "UTF-8")}")
+            val streamRoot = runCatching {
+                apiAt(
+                    "sanka-en",
+                    "stream/\${URLEncoder.encode(slug, "UTF-8")}?ep=\${episodeNumber}&server=\${URLEncoder.encode(serverId, "UTF-8")}&type=\${type}"
+                )
             }.getOrNull() ?: continue
-            val serverUrl = serverRoot.obj("data")?.get("url").stringOrNull() ?: continue
-            resolveServer(serverUrl, serverLabel)
+            val stream = streamRoot.obj("data") ?: continue
+            val streamUrl = stream.get("url").stringOrNull() ?: continue
+            val label = "\${serverName} • \${type.uppercase()}"
+
+            val tracks = stream.array("tracks") ?: JsonArray()
+            for (track in tracks) {
+                if (!track.isJsonObject) continue
+                val subtitle = track.asJsonObject
+                val file = subtitle.get("file").stringOrNull() ?: continue
+                val language = subtitle.get("label").stringOrNull()
+                    ?: subtitle.get("lang").stringOrNull()
+                    ?: "Subtitle"
+                val subtitleUrl = if (file.startsWith("http", true)) file else "\${mainUrl}\${file}"
+                subtitleCallback(SubtitleFile(language, subtitleUrl))
+            }
+
+            if (isDirectMedia(streamUrl)) {
+                callback(newExtractorLink(name, "Sakunime • Server 1 • $label", streamUrl, INFER_TYPE) {
+                    this.referer = "\${mainUrl}/"
+                    this.quality = Qualities.Unknown.value
+                })
+                found = true
+            } else {
+                runCatching { loadExtractor(streamUrl, "\${mainUrl}/", subtitleCallback, callback) }
+                found = true
+            }
         }
         return found
     }
