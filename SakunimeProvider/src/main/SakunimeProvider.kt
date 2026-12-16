@@ -189,6 +189,43 @@ class SakunimeProvider : MainAPI() {
             } ?: emptyList()
         }.distinctBy { it.first }
     }
+    private suspend fun resolveVipEmbed(
+        embedUrl: String,
+        label: String,
+        callback: (ExtractorLink) -> Unit
+    ): Int {
+        val encoded = URLEncoder.encode(embedUrl, "UTF-8")
+        val root = runCatching { api("vip?u=$encoded") }.getOrNull() ?: return 0
+        val data = root.obj("data") ?: return 0
+        var emitted = 0
+        val sources = data.array("sources") ?: JsonArray()
+        for (item in sources) {
+            if (!item.isJsonObject) continue
+            val row = item.asJsonObject
+            val qualityName = row.get("quality").stringOrNull() ?: label
+            val streamUrl = row.get("url").stringOrNull() ?: continue
+            if (!isDirectMedia(streamUrl)) continue
+            val quality = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
+                .find(qualityName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Qualities.Unknown.value
+            callback(newExtractorLink(name, "Sakunime • $label • $qualityName", streamUrl, INFER_TYPE) {
+                this.referer = "https://sametv.online/"
+                this.quality = quality
+            })
+            emitted++
+        }
+        if (emitted == 0) {
+            val hls = data.get("hls").stringOrNull()
+            if (!hls.isNullOrBlank() && isDirectMedia(hls)) {
+                callback(newExtractorLink(name, "Sakunime • $label • HLS", hls, INFER_TYPE) {
+                    this.referer = "https://sametv.online/"
+                    this.quality = Qualities.Unknown.value
+                })
+                emitted++
+            }
+        }
+        return emitted
+    }
     private fun isDirectMedia(url: String): Boolean =
         url.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))
 
@@ -217,6 +254,12 @@ class SakunimeProvider : MainAPI() {
 
         suspend fun resolveServer(url: String, label: String) {
             if (!seenUrls.add(url)) return
+            if (url.matches(Regex("""(?i)^https?://(?:www\\.)?sametv\\.online/embed/[a-f0-9]{16,64}/?$"""))) {
+                val before = emittedCount
+                val resolved = resolveVipEmbed(url, label, emit)
+                if (resolved > 0) return
+                if (emittedCount > before) return
+            }
             if (isDirectMedia(url)) {
                 emit(newExtractorLink(name, "Sakunime • $label", url, INFER_TYPE) {
                     this.referer = "$mainUrl/"
@@ -228,8 +271,6 @@ class SakunimeProvider : MainAPI() {
             val emittedBefore = emittedCount
             runCatching { loadExtractor(url, "$mainUrl/", subtitleCallback, emit) }
             if (emittedCount == emittedBefore) {
-                // Keep unsupported embed hosts visible in CloudStream instead of silently
-                // returning an empty server list. Playback still depends on host support.
                 emit(newExtractorLink(name, "Sakunime • $label (Embed)", url, INFER_TYPE) {
                     this.referer = "$mainUrl/"
                     this.quality = Qualities.Unknown.value
