@@ -106,21 +106,28 @@ class SakunimeProvider : MainAPI() {
 
     private fun parseCard(anchor: Element): SearchResponse? {
         val detailUrl = animeUrl(anchor.attr("href")) ?: return null
-        val card = if (anchor.hasClass("acard")) anchor else {
-            anchor.parents().firstOrNull { it.hasClass("acard") } ?: anchor
-        }
+        val card = anchor.parents().firstOrNull {
+            it.hasClass("acard") || it.hasClass("sresult")
+        } ?: anchor
 
+        // Beranda memakai .acard-title, sedangkan hasil pencarian memakai
+        // .sresult-title. Jangan memakai attr() kosong sebagai fallback,
+        // karena Jsoup mengembalikan string kosong (bukan null).
+        val image = card.selectFirst("img.acard-poster")
+            ?: card.selectFirst(".sresult-poster img")
+            ?: card.selectFirst("img")
         val title = cleanTitle(
-            card.selectFirst(".acard-title")?.text()
-                ?: card.attr("data-title")
-                ?: card.selectFirst("img")?.attr("data-title")
-                ?: card.selectFirst("img")?.attr("alt")
-                ?: anchor.attr("title")
+            card.selectFirst(".acard-title")?.text()?.takeIf { it.isNotBlank() }
+                ?: card.selectFirst(".sresult-title")?.text()?.takeIf { it.isNotBlank() }
+                ?: card.attr("data-title").takeIf { it.isNotBlank() }
+                ?: image?.attr("data-title")?.takeIf { it.isNotBlank() }
+                ?: image?.attr("alt")?.takeIf { it.isNotBlank() }
+                ?: anchor.attr("title").takeIf { it.isNotBlank() }
                 ?: anchor.text()
         )
         if (title.isBlank()) return null
 
-        val poster = imageUrl(card.selectFirst("img.acard-poster") ?: card.selectFirst("img"))
+        val poster = imageUrl(image)
         val cardText = card.text()
         val type = if (cardText.contains("ANIME MOVIE", true) || title.contains("movie", true)) {
             TvType.AnimeMovie
@@ -137,7 +144,7 @@ class SakunimeProvider : MainAPI() {
         val results = linkedMapOf<String, SearchResponse>()
 
         // Kartu anime aktual memakai <a class="acard" href="/anime/...">.
-        document.select("a.acard[href], a[href*='/anime/']").forEach { anchor ->
+        document.select("a.acard[href], a.sresult[href], a[href*='/anime/']").forEach { anchor ->
             val result = parseCard(anchor) ?: return@forEach
             results.putIfAbsent(result.url, result)
         }
@@ -146,17 +153,23 @@ class SakunimeProvider : MainAPI() {
         document.select("[data-href], [data-url]").forEach { element ->
             val raw = element.attr("data-href").ifBlank { element.attr("data-url") }
             val detailUrl = animeUrl(raw) ?: return@forEach
-            val card = element.parents().firstOrNull { it.hasClass("acard") } ?: element
+            val card = element.parents().firstOrNull {
+                it.hasClass("acard") || it.hasClass("sresult")
+            } ?: element
+            val image = card.selectFirst("img.acard-poster")
+                ?: card.selectFirst(".sresult-poster img")
+                ?: card.selectFirst("img")
             val title = cleanTitle(
-                card.selectFirst(".acard-title")?.text()
-                    ?: element.attr("data-title")
-                    ?: element.attr("data-name")
-                    ?: card.selectFirst("img")?.attr("data-title")
-                    ?: card.selectFirst("img")?.attr("alt")
+                card.selectFirst(".acard-title")?.text()?.takeIf { it.isNotBlank() }
+                    ?: card.selectFirst(".sresult-title")?.text()?.takeIf { it.isNotBlank() }
+                    ?: element.attr("data-title").takeIf { it.isNotBlank() }
+                    ?: element.attr("data-name").takeIf { it.isNotBlank() }
+                    ?: image?.attr("data-title")?.takeIf { it.isNotBlank() }
+                    ?: image?.attr("alt")?.takeIf { it.isNotBlank() }
             )
             if (title.isBlank()) return@forEach
 
-            val poster = imageUrl(card.selectFirst("img.acard-poster") ?: card.selectFirst("img"))
+            val poster = imageUrl(image)
             results.putIfAbsent(detailUrl, newAnimeSearchResponse(title, detailUrl, TvType.Anime) {
                 posterUrl = poster
             })
