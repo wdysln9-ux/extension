@@ -155,52 +155,127 @@ class SakunimeProvider : MainAPI() {
         return null
     }
 
+
+    private suspend fun resolveSankaIdAnime(title: String, japanese: String?, alternatives: String?): JsonObject? {
+        val candidates = listOfNotNull(title, japanese)
+            .plus(alternatives.orEmpty().split(";", ","))
+            .map { it.trim() }.filter { it.length >= 2 }
+            .distinctBy { normalizeTitle(it) }
+        for (candidate in candidates) {
+            val encoded = URLEncoder.encode(candidate, "UTF-8")
+            val root = runCatching { apiAt("sanka-id", "search?q=$encoded") }.getOrNull() ?: continue
+            val rows = root.obj("data")?.array("list") ?: continue
+            val normalized = normalizeTitle(candidate)
+            val match = rows.mapNotNull { if (it.isJsonObject) it.asJsonObject else null }
+                .firstOrNull { row ->
+                    listOfNotNull(row.get("title").stringOrNull())
+                        .plus(row.get("alt").stringOrNull().orEmpty().split(","))
+                        .any { normalizeTitle(it) == normalized }
+                }
+            if (match != null) return match
+        }
+        return null
+    }
+
+    private fun episodeNumber(value: String?): Int? =
+        Regex("""(?i)(?:eps?\s*)?(\d{1,4})""").find(value.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+    private suspend fun resolveSankaAnimeEpisodes(title: String): Map<Int, String> {
+        val encoded = URLEncoder.encode(title, "UTF-8")
+        val root = runCatching { apiAt("sanka-anime", "search?q=$encoded") }.getOrNull() ?: return emptyMap()
+        val data = root.obj("data") ?: return emptyMap()
+        val rows = data.array("animeList") ?: data.array("list") ?: return emptyMap()
+        val normalizedTitle = normalizeTitle(title)
+        return rows.mapNotNull { item ->
+            if (!item.isJsonObject) return@mapNotNull null
+            val row = item.asJsonObject
+            val rowTitle = row.get("title").stringOrNull() ?: return@mapNotNull null
+            if (!normalizeTitle(rowTitle).startsWith(normalizedTitle)) return@mapNotNull null
+            val number = episodeNumber(row.get("type").stringOrNull())
+                ?: episodeNumber(rowTitle.substringAfterLast("episode", ""))
+                ?: return@mapNotNull null
+            val id = row.get("animeId").stringOrNull()
+                ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) } ?: return@mapNotNull null
+            number to id
+        }.toMap()
+    }
+
+    private fun qualityValue(value: String?): Int =
+        Regex("""(?i)(\d{3,4})\s*p""").find(value.orEmpty())
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.let { q ->
+                when {
+                    q >= 2160 -> Qualities.P2160.value
+                    q >= 1440 -> Qualities.P1440.value
+                    q >= 1080 -> Qualities.P1080.value
+                    q >= 720 -> Qualities.P720.value
+                    q >= 480 -> Qualities.P480.value
+                    q >= 360 -> Qualities.P360.value
+                    else -> Qualities.Unknown.value
+                }
+            } ?: Qualities.Unknown.value
+
     override suspend fun load(url: String): LoadResponse {
-        val animeId = animeIdFromUrl(url)
-            ?: throw ErrorLoadingException("ID anime Sakunime tidak valid")
-
-        val root = api("anime/${URLEncoder.encode(animeId, "UTF-8")}")
-        val data = root.obj("data")
-            ?: throw ErrorLoadingException("Detail anime Sakunime kosong")
-
+        val animeId = animeIdFromUrl(url) ?: throw ErrorLoadingException("ID anime Sakunime tidak valid")
+        val root = api("anime/" + URLEncoder.encode(animeId, "UTF-8"))
+        val data = root.obj("data") ?: throw ErrorLoadingException("Detail anime Sakunime kosong")
         val title = data.get("title").stringOrNull()
             ?: data.get("japanese").stringOrNull()
             ?: throw ErrorLoadingException("Judul anime tidak ditemukan")
-        val poster = data.get("poster").stringOrNull()
-            ?: data.get("banner").stringOrNull()
+        val poster = data.get("poster").stringOrNull() ?: data.get("banner").stringOrNull()
         val plot = data.obj("synopsis")?.array("paragraphs")
-            ?.mapNotNull { it.stringOrNull() }
-            ?.filter { it.isNotBlank() }
-            ?.joinToString("\n\n")
+            ?.mapNotNull { it.stringOrNull() }?.filter { it.isNotBlank() }?.joinToString("\n\n")
         val tvType = typeFrom(data.get("type").stringOrNull())
+        val alternatives = data.get("synonyms").stringOrNull() ?: data.get("english").stringOrNull()
 
-        // Server 1 (Sanka EN) has its own anime slug and episode IDs.
-        val sankaAnime = resolveSankaEnAnime(
-            title,
-            data.get("japanese").stringOrNull(),
-            data.get("alternativeTitle").stringOrNull()
-        ) ?: throw ErrorLoadingException("Anime ini tidak ditemukan di Sanka EN")
-
-        val slug = sankaAnime.get("id").stringOrNull()
+        val sankaEn = resolveSankaEnAnime(title, data.get("japanese").stringOrNull(), alternatives)
+        val enSlug = sankaEn?.get("id").stringOrNull()
             ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
-            ?: throw ErrorLoadingException("ID anime Sanka EN tidak valid")
-        val infoRoot = apiAt("sanka-en", "info/${URLEncoder.encode(slug, "UTF-8")}")
-        val info = infoRoot.obj("data")
-            ?: throw ErrorLoadingException("Info anime Sanka EN kosong")
-        val episodeRows = info.array("episodes") ?: JsonArray()
+        val enEpisodes = if (enSlug != null) runCatching {
+            apiAt("sanka-en", "info/" + URLEncoder.encode(enSlug, "UTF-8"))
+                .obj("data")?.array("episodes") ?: JsonArray()
+        }.getOrDefault(JsonArray()) else JsonArray()
 
-        val episodes = episodeRows.mapNotNull { item ->
+        val sankaId = resolveSankaIdAnime(title, data.get("japanese").stringOrNull(), alternatives)
+        val idAnimeId = sankaId?.get("id").stringOrNull()
+            ?.takeIf { it.matches(Regex("\\d{1,10}")) }
+        val idEpisodes = if (idAnimeId != null) runCatching {
+            apiAt("sanka-id", "detail/" + URLEncoder.encode(idAnimeId, "UTF-8"))
+                .obj("data")?.array("episodes") ?: JsonArray()
+        }.getOrDefault(JsonArray()) else JsonArray()
+
+        val samehadakuEpisodes = resolveSankaAnimeEpisodes(title)
+        val enByNumber = enEpisodes.mapNotNull { item ->
             if (!item.isJsonObject) return@mapNotNull null
             val row = item.asJsonObject
             val number = row.get("n").intOrNull() ?: return@mapNotNull null
-            val episodeId = row.get("ep").stringOrNull() ?: number.toString()
-            if (!episodeId.matches(Regex("[a-zA-Z0-9._-]{1,40}"))) return@mapNotNull null
-            newEpisode("$mainUrl/watch/hi~$slug~$episodeId~$number") {
-                name = row.get("title").stringOrNull()?.takeIf { it.isNotBlank() }
-                    ?: "Episode $number"
+            val epId = row.get("ep").stringOrNull() ?: number.toString()
+            if (!epId.matches(Regex("[a-zA-Z0-9._-]{1,40}"))) return@mapNotNull null
+            number to epId
+        }.toMap()
+        val idByNumber = idEpisodes.mapNotNull { item ->
+            if (!item.isJsonObject) return@mapNotNull null
+            val row = item.asJsonObject
+            val number = episodeNumber(row.get("n").stringOrNull()) ?: return@mapNotNull null
+            val epId = row.get("id").stringOrNull()
+                ?.takeIf { it.matches(Regex("\\d{1,10}")) } ?: return@mapNotNull null
+            number to epId
+        }.toMap()
+
+        val numbers = (enByNumber.keys + idByNumber.keys + samehadakuEpisodes.keys).distinct().sortedDescending()
+        val episodes = numbers.map { number ->
+            val enId = enByNumber[number] ?: "-"
+            val idId = idByNumber[number] ?: "-"
+            val smId = samehadakuEpisodes[number] ?: "-"
+            val encodedEnSlug = enSlug ?: "-"
+            val encodedIdAnime = idAnimeId ?: "-"
+            newEpisode("$mainUrl/watch/all~$encodedEnSlug~$enId~$encodedIdAnime~$idId~$smId~$number") {
+                name = enEpisodes.firstOrNull { item ->
+                    item.isJsonObject && item.asJsonObject.get("n").intOrNull() == number
+                }?.asJsonObject?.get("title").stringOrNull() ?: "Episode $number"
                 episode = number
             }
-        }.distinctBy { it.data }.sortedByDescending { it.episode ?: 0 }
+        }
 
         val pageUrl = "$mainUrl/anime/sm~$animeId"
         if (tvType == TvType.AnimeMovie && episodes.size == 1) {
@@ -209,9 +284,7 @@ class SakunimeProvider : MainAPI() {
                 this.plot = plot
             }
         }
-        if (episodes.isEmpty()) {
-            throw ErrorLoadingException("Daftar episode Sanka EN tidak tersedia")
-        }
+        if (episodes.isEmpty()) throw ErrorLoadingException("Daftar episode tidak tersedia dari ketiga server Sakunime")
         return newTvSeriesLoadResponse(title, pageUrl, tvType, episodes) {
             posterUrl = poster
             this.plot = plot
@@ -227,64 +300,127 @@ class SakunimeProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // Official Server 1 format: hi~{animeSlug}~{episodeId}~{episodeNumber}
         val episodePath = data.substringBefore("?").trimEnd('/').substringAfterLast("/")
-        val parts = runCatching { URLDecoder.decode(episodePath, "UTF-8").split("~") }
-            .getOrNull() ?: return false
-        if (parts.size < 4 || parts[0] != "hi") return false
-        val slug = parts[1].takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) } ?: return false
-        val episodeId = parts[2].takeIf { it.matches(Regex("[a-zA-Z0-9._-]{1,40}")) } ?: return false
-        val episodeNumber = parts[3].toIntOrNull()?.takeIf { it > 0 } ?: return false
+        val parts = runCatching { URLDecoder.decode(episodePath, "UTF-8").split("~") }.getOrNull() ?: return false
+        if (parts.size != 7 || parts[0] != "all") return false
 
-        val serverRoot = runCatching {
-            apiAt("sanka-en", "servers/${URLEncoder.encode(slug, "UTF-8")}?ep=${URLEncoder.encode(episodeId, "UTF-8")}")
-        }.getOrElse { return false }
-        val serverRows = serverRoot.obj("data")?.array("list") ?: return false
+        val enSlug = parts[1].takeIf { it != "-" && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
+        val enEpisodeId = parts[2].takeIf { it != "-" && it.matches(Regex("[a-zA-Z0-9._-]{1,40}")) }
+        val idEpisodeId = parts[4].takeIf { it != "-" && it.matches(Regex("\\d{1,10}")) }
+        val smEpisodeId = parts[5].takeIf { it != "-" && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
+        if (parts[3] != "-" && !parts[3].matches(Regex("\\d{1,10}"))) return false
+        val episodeNumber = parts[6].toIntOrNull()?.takeIf { it > 0 } ?: return false
+
         var found = false
-        val seen = mutableSetOf<String>()
+        val seenLinks = mutableSetOf<String>()
+        fun emitDirect(label: String, url: String, referer: String, quality: Int) {
+            if (!seenLinks.add(url)) return
+            callback(newExtractorLink(name, label, url, INFER_TYPE) {
+                this.referer = referer
+                this.quality = quality
+            })
+            found = true
+        }
 
-        for (item in serverRows) {
-            if (!item.isJsonObject) continue
-            val server = item.asJsonObject
-            val serverId = server.get("id").stringOrNull() ?: continue
-            val type = server.get("type").stringOrNull()?.lowercase()
-                ?.takeIf { it == "sub" || it == "dub" } ?: continue
-            val serverName = server.get("name").stringOrNull() ?: serverId
-            if (!seen.add("$serverId|$type")) continue
-
-            val streamRoot = runCatching {
-                apiAt(
-                    "sanka-en",
-                    "stream/${URLEncoder.encode(slug, "UTF-8")}?ep=${URLEncoder.encode(episodeId, "UTF-8")}&server=${URLEncoder.encode(serverId, "UTF-8")}&type=$type"
-                )
-            }.getOrNull() ?: continue
-            val stream = streamRoot.obj("data") ?: continue
-            val streamUrl = stream.get("url").stringOrNull() ?: continue
-            val label = "$serverName • ${type.uppercase()}"
-
-            val tracks = stream.array("tracks") ?: JsonArray()
-            for (track in tracks) {
-                if (!track.isJsonObject) continue
-                val subtitle = track.asJsonObject
-                val file = subtitle.get("file").stringOrNull() ?: continue
-                val language = subtitle.get("label").stringOrNull()
-                    ?: subtitle.get("lang").stringOrNull()
-                    ?: "Subtitle"
-                val subtitleUrl = if (file.startsWith("http", true)) file else "${mainUrl}${if (file.startsWith("/")) "" else "/"}$file"
-                subtitleCallback(SubtitleFile(language, subtitleUrl))
+        // Server 1: Sanka EN — all hosts and both Sub/Dub variants.
+        if (enSlug != null && enEpisodeId != null) {
+            val serverRoot = runCatching {
+                apiAt("sanka-en", "servers/" + URLEncoder.encode(enSlug, "UTF-8") + "?ep=" + URLEncoder.encode(enEpisodeId, "UTF-8"))
+            }.getOrNull()
+            val rows = serverRoot?.obj("data")?.array("list") ?: JsonArray()
+            for (item in rows) {
+                if (!item.isJsonObject) continue
+                val server = item.asJsonObject
+                val serverId = server.get("id").stringOrNull() ?: continue
+                val type = server.get("type").stringOrNull()?.lowercase()?.takeIf { it == "sub" || it == "dub" } ?: continue
+                val serverName = server.get("name").stringOrNull() ?: serverId
+                val streamRoot = runCatching {
+                    apiAt("sanka-en", "stream/" + URLEncoder.encode(enSlug, "UTF-8") +
+                        "?ep=" + URLEncoder.encode(enEpisodeId, "UTF-8") +
+                        "&server=" + URLEncoder.encode(serverId, "UTF-8") + "&type=" + type)
+                }.getOrNull() ?: continue
+                val stream = streamRoot.obj("data") ?: continue
+                val streamUrl = stream.get("url").stringOrNull() ?: continue
+                val tracks = stream.array("tracks") ?: JsonArray()
+                for (track in tracks) {
+                    if (!track.isJsonObject) continue
+                    val subtitle = track.asJsonObject
+                    val file = subtitle.get("file").stringOrNull() ?: continue
+                    val language = subtitle.get("label").stringOrNull() ?: subtitle.get("lang").stringOrNull() ?: "Subtitle"
+                    val subtitleUrl = if (file.startsWith("http", true)) file
+                        else mainUrl + (if (file.startsWith("/")) "" else "/") + file
+                    subtitleCallback(SubtitleFile(language, subtitleUrl))
+                }
+                val label = "Sakunime • Server 1 • " + serverName + " • " + type.uppercase()
+                if (isDirectMedia(streamUrl)) {
+                    emitDirect(label, streamUrl, stream.get("embed").stringOrNull() ?: "$mainUrl/", qualityValue(serverName))
+                } else {
+                    runCatching {
+                        loadExtractor(streamUrl, "$mainUrl/", subtitleCallback) { link ->
+                            if (seenLinks.add(link.url)) { callback(link); found = true }
+                        }
+                    }
+                }
             }
+        }
 
-            if (isDirectMedia(streamUrl)) {
-                callback(newExtractorLink(name, "Sakunime • Server 1 • $label", streamUrl, INFER_TYPE) {
-                    this.referer = stream.get("embed").stringOrNull() ?: "${mainUrl}/"
-                    this.quality = Qualities.Unknown.value
-                })
-                found = true
-            } else {
+        // Server 2: Sanka ID — all direct qualities returned by the episode endpoint.
+        if (idEpisodeId != null) {
+            val streamRoot = runCatching {
+                apiAt("sanka-id", "stream/" + URLEncoder.encode(idEpisodeId, "UTF-8"))
+            }.getOrNull()
+            val sources = streamRoot?.obj("data")?.array("sources") ?: JsonArray()
+            for (item in sources) {
+                if (!item.isJsonObject) continue
+                val source = item.asJsonObject
+                val streamUrl = source.get("url").stringOrNull() ?: continue
+                if (!streamUrl.startsWith("http", true)) continue
+                val quality = source.get("quality").stringOrNull() ?: "Unknown"
+                val host = source.get("name").stringOrNull() ?: "Sanka ID"
+                emitDirect("Sakunime • Server 2 • " + host + " • " + quality, streamUrl, "$mainUrl/", qualityValue(quality))
+            }
+        }
+
+        // Server 3: Sanka Anime — resolve every listed quality/server pair.
+        if (smEpisodeId != null) {
+            val episodeRoot = runCatching {
+                apiAt("sanka-anime", "episode/" + URLEncoder.encode(smEpisodeId, "UTF-8"))
+            }.getOrNull()
+            val episodeData = episodeRoot?.obj("data")
+            val qualityRows = episodeData?.obj("server")?.array("qualities") ?: JsonArray()
+            val seenServers = mutableSetOf<String>()
+            for (qualityItem in qualityRows) {
+                if (!qualityItem.isJsonObject) continue
+                val qualityRow = qualityItem.asJsonObject
+                val qualityName = qualityRow.get("title").stringOrNull() ?: "Auto"
+                val servers = qualityRow.array("serverList") ?: JsonArray()
+                for (serverItem in servers) {
+                    if (!serverItem.isJsonObject) continue
+                    val server = serverItem.asJsonObject
+                    val serverId = server.get("serverId").stringOrNull()
+                        ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,120}")) } ?: continue
+                    if (!seenServers.add(serverId)) continue
+                    val serverName = server.get("title").stringOrNull() ?: "Server"
+                    val resolved = runCatching {
+                        apiAt("sanka-anime", "server/" + URLEncoder.encode(serverId, "UTF-8"))
+                    }.getOrNull()?.obj("data")?.get("url").stringOrNull() ?: continue
+                    val label = "Sakunime • Server 3 • " + serverName + " • " + qualityName
+                    if (isDirectMedia(resolved)) {
+                        emitDirect(label, resolved, "$mainUrl/", qualityValue(qualityName))
+                    } else {
+                        runCatching {
+                            loadExtractor(resolved, "$mainUrl/", subtitleCallback) { link ->
+                                if (seenLinks.add(link.url)) { callback(link); found = true }
+                            }
+                        }
+                    }
+                }
+            }
+            val defaultUrl = episodeData?.get("defaultStreamingUrl").stringOrNull()
+            if (!defaultUrl.isNullOrBlank()) {
                 runCatching {
-                    loadExtractor(streamUrl, "${mainUrl}/", subtitleCallback) { link ->
-                        callback(link)
-                        found = true
+                    loadExtractor(defaultUrl, "$mainUrl/", subtitleCallback) { link ->
+                        if (seenLinks.add(link.url)) { callback(link); found = true }
                     }
                 }
             }
