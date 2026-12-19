@@ -300,6 +300,9 @@ class SakunimeProvider : MainAPI() {
     private fun isDirectMedia(url: String): Boolean =
         url.matches(Regex("""(?i)^https?://.+\.(m3u8|mp4|mpd)(\?.*)?$"""))
 
+    private fun isMegaSource(vararg values: String?): Boolean =
+        values.any { it?.contains("mega", ignoreCase = true) == true }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -340,6 +343,7 @@ class SakunimeProvider : MainAPI() {
                 val serverId = server.get("id").stringOrNull() ?: continue
                 val type = server.get("type").stringOrNull()?.lowercase()?.takeIf { it == "sub" || it == "dub" } ?: continue
                 val serverName = server.get("name").stringOrNull() ?: serverId
+                if (isMegaSource(serverName, serverId)) continue
                 val streamRoot = runCatching {
                     apiAt("sanka-en", "stream/" + URLEncoder.encode(enSlug, "UTF-8") +
                         "?ep=" + URLEncoder.encode(enEpisodeId, "UTF-8") +
@@ -347,6 +351,7 @@ class SakunimeProvider : MainAPI() {
                 }.getOrNull() ?: continue
                 val stream = streamRoot.obj("data") ?: continue
                 val streamUrl = stream.get("url").stringOrNull() ?: continue
+                if (isMegaSource(streamUrl)) continue
                 val tracks = stream.array("tracks") ?: JsonArray()
                 for (track in tracks) {
                     if (!track.isJsonObject) continue
@@ -383,6 +388,7 @@ class SakunimeProvider : MainAPI() {
                 if (!streamUrl.startsWith("http", true)) continue
                 val quality = source.get("quality").stringOrNull() ?: "Unknown"
                 val host = source.get("name").stringOrNull() ?: "Sanka ID"
+                if (isMegaSource(host, streamUrl)) continue
                 emitDirect("Sakunime • Server 2 • " + host + " • " + quality, streamUrl, "$mainUrl/", qualityValue(quality))
             }
         }
@@ -407,9 +413,11 @@ class SakunimeProvider : MainAPI() {
                         ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,120}")) } ?: continue
                     if (!seenServers.add(serverId)) continue
                     val serverName = server.get("title").stringOrNull() ?: "Server"
+                    if (isMegaSource(serverName, serverId)) continue
                     val resolved = runCatching {
                         apiAt("sanka-anime", "server/" + URLEncoder.encode(serverId, "UTF-8"))
                     }.getOrNull()?.obj("data")?.get("url").stringOrNull() ?: continue
+                    if (isMegaSource(resolved)) continue
                     val label = "Sakunime • Server 3 • " + serverName + " • " + qualityName
                     if (isDirectMedia(resolved)) {
                         emitDirect(label, resolved, "$mainUrl/", qualityValue(qualityName))
@@ -423,7 +431,7 @@ class SakunimeProvider : MainAPI() {
                 }
             }
             val defaultUrl = episodeData?.get("defaultStreamingUrl").stringOrNull()
-            if (!defaultUrl.isNullOrBlank()) {
+            if (!defaultUrl.isNullOrBlank() && !isMegaSource(defaultUrl)) {
                 runCatching {
                     loadExtractor(defaultUrl, "$mainUrl/", subtitleCallback) { link ->
                         if (seenLinks.add(link.url)) { callback(link); found = true }
