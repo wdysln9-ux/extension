@@ -123,6 +123,12 @@ class SakunimeProvider : MainAPI() {
         return responseRows(api("search?q=$encoded"))
     }
 
+    // CloudStream calls quickSearch() when hasQuickSearch is enabled.
+    // Delegate it to the same Sakunime API search implementation.
+    override suspend fun quickSearch(query: String): List<SearchResponse>? {
+        return search(query)
+    }
+
     private fun normalizeTitle(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
 
