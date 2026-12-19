@@ -199,12 +199,53 @@ class SakunimeProvider : MainAPI() {
     private fun episodeNumber(value: String?): Int? =
         Regex("""(?i)(?:eps?\s*)?(\d{1,4})""").find(value.orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
 
-    private suspend fun resolveSankaAnimeEpisodes(title: String): Map<Int, String> {
+    private suspend fun resolveSankaAnimeEpisodes(
+        title: String,
+        existingData: JsonObject? = null
+    ): Map<Int, String> {
+        fun parseEpisodeRows(rows: JsonArray?): Map<Int, String> {
+            if (rows == null) return emptyMap()
+            return rows.mapNotNull { item ->
+                if (!item.isJsonObject) return@mapNotNull null
+                val row = item.asJsonObject
+                val id = (row.get("episodeId").stringOrNull() ?: row.get("animeId").stringOrNull())
+                    ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) } ?: return@mapNotNull null
+                val number = episodeNumber(row.get("title").stringOrNull())
+                    ?: episodeNumber(row.get("type").stringOrNull())
+                    ?: episodeNumber(id)
+                    ?: return@mapNotNull null
+                number to id
+            }.toMap()
+        }
+
+        // The anime detail endpoint contains the complete episodeList. Prefer it
+        // over search results, which are paginated/limited to the newest episodes.
+        val fromCurrentDetail = parseEpisodeRows(existingData?.array("episodeList"))
+        if (fromCurrentDetail.isNotEmpty()) return fromCurrentDetail
+
         val encoded = URLEncoder.encode(title, "UTF-8")
         val root = runCatching { apiAt("sanka-anime", "search?q=$encoded") }.getOrNull() ?: return emptyMap()
         val data = root.obj("data") ?: return emptyMap()
         val rows = data.array("animeList") ?: data.array("list") ?: return emptyMap()
         val normalizedTitle = normalizeTitle(title)
+        val animeRow = rows.mapNotNull { if (it.isJsonObject) it.asJsonObject else null }
+            .firstOrNull { row ->
+                val rowTitle = row.get("title").stringOrNull() ?: return@firstOrNull false
+                val rowType = row.get("type").stringOrNull().orEmpty()
+                !rowType.startsWith("eps", true) &&
+                    normalizeTitle(rowTitle).contains(normalizedTitle)
+            }
+        val animeId = animeRow?.get("animeId").stringOrNull()
+            ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
+        if (animeId != null) {
+            val detail = runCatching {
+                apiAt("sanka-anime", "anime/" + URLEncoder.encode(animeId, "UTF-8"))
+            }.getOrNull()
+            val completeEpisodes = parseEpisodeRows(detail?.obj("data")?.array("episodeList"))
+            if (completeEpisodes.isNotEmpty()) return completeEpisodes
+        }
+
+        // Fallback for catalogs where the anime detail endpoint is unavailable.
         return rows.mapNotNull { item ->
             if (!item.isJsonObject) return@mapNotNull null
             val row = item.asJsonObject
@@ -272,7 +313,7 @@ class SakunimeProvider : MainAPI() {
                 .obj("data")?.array("episodes") ?: JsonArray()
         }.getOrDefault(JsonArray()) else JsonArray()
 
-        val samehadakuEpisodes = resolveSankaAnimeEpisodes(title)
+        val samehadakuEpisodes = resolveSankaAnimeEpisodes(title, if (source == "sm") data else null)
         val enByNumber = enEpisodes.mapNotNull { item ->
             if (!item.isJsonObject) return@mapNotNull null
             val row = item.asJsonObject
@@ -305,7 +346,7 @@ class SakunimeProvider : MainAPI() {
             }
         }
 
-        val pageUrl = "$mainUrl/anime/sm~$animeId"
+        val pageUrl = "$mainUrl/anime/$source~$animeId"
         if (tvType == TvType.AnimeMovie && episodes.size == 1) {
             return newMovieLoadResponse(title, pageUrl, tvType, episodes.first().data) {
                 posterUrl = poster
