@@ -291,9 +291,16 @@ class SakunimeProvider : MainAPI() {
         val plot = data.obj("synopsis")?.array("paragraphs")
             ?.mapNotNull { it.stringOrNull() }?.filter { it.isNotBlank() }?.joinToString("\n\n")
         val tvType = typeFrom(data.get("type").stringOrNull())
-        val alternatives = data.get("synonyms").stringOrNull() ?: data.get("english").stringOrNull()
+        // The three catalogs use different fields for Japanese/alternate titles.
+        // Include all of them so cross-catalog matching does not depend on the
+        // exact title spelling used by the catalog that opened this page.
+        val japaneseTitle = data.get("japanese").stringOrNull()
+            ?: data.get("jtitle").stringOrNull()
+        val alternatives = data.get("synonyms").stringOrNull()
+            ?: data.get("english").stringOrNull()
+            ?: data.get("alt").stringOrNull()
 
-        val sankaEn = if (source == "en") data else resolveSankaEnAnime(title, data.get("japanese").stringOrNull(), alternatives)
+        val sankaEn = if (source == "en") data else resolveSankaEnAnime(title, japaneseTitle, alternatives)
         val enSlug = sankaEn?.get("id").stringOrNull()
             ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
         val enEpisodes = if (source == "en") {
@@ -303,7 +310,7 @@ class SakunimeProvider : MainAPI() {
                 .obj("data")?.array("episodes") ?: JsonArray()
         }.getOrDefault(JsonArray()) else JsonArray()
 
-        val sankaId = if (source == "id") data else resolveSankaIdAnime(title, data.get("japanese").stringOrNull(), alternatives)
+        val sankaId = if (source == "id") data else resolveSankaIdAnime(title, japaneseTitle, alternatives)
         val idAnimeId = sankaId?.get("id").stringOrNull()
             ?.takeIf { it.matches(Regex("\\d{1,10}")) }
         val idEpisodes = if (source == "id") {
