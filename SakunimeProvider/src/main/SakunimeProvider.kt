@@ -322,7 +322,7 @@ class SakunimeProvider : MainAPI() {
 
         var found = false
         val seenLinks = mutableSetOf<String>()
-        fun emitDirect(label: String, url: String, referer: String, quality: Int) {
+        suspend fun emitDirect(label: String, url: String, referer: String, quality: Int) {
             if (!seenLinks.add(url)) return
             callback(newExtractorLink(name, label, url, INFER_TYPE) {
                 this.referer = referer
