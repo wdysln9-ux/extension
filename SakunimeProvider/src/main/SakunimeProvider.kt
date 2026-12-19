@@ -108,7 +108,7 @@ class SakunimeProvider : MainAPI() {
             ?: "recent"
 
         val root = api("$section?page=$currentPage")
-        val results = responseRows(root)
+        val results = responseRows(root, "sm")
         val hasNext = root.obj("pagination")
             ?.get("hasNextPage")?.let { runCatching { it.asBoolean }.getOrNull() }
             ?: false
