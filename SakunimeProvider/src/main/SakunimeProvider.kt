@@ -68,36 +68,35 @@ class SakunimeProvider : MainAPI() {
         }
     }
 
-    private fun animeIdFromUrl(url: String): String? {
+    private fun animeSourceAndIdFromUrl(url: String): Pair<String, String>? {
         val segment = url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
-        val id = segment.removePrefix("sm~")
-        return id.takeIf { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
+        val parts = segment.split("~", limit = 2)
+        val source = if (parts.size == 2) parts[0] else "sm"
+        val id = if (parts.size == 2) parts[1] else segment
+        if (source !in setOf("sm", "en", "id")) return null
+        return source to id.takeIf { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }.orEmpty()
+            .takeIf { it.isNotBlank() }?.let { source to it }
     }
 
-    private fun animeResponse(row: JsonObject): SearchResponse? {
+    private fun animeResponse(row: JsonObject, source: String): SearchResponse? {
         val id = row.get("animeId").stringOrNull()
             ?: row.get("id").stringOrNull()
             ?: return null
         val title = row.get("title").stringOrNull()
             ?: row.get("jtitle").stringOrNull()
             ?: return null
-
         if (row.get("type").stringOrNull()?.startsWith("eps", true) == true) return null
-
         val poster = row.get("poster").stringOrNull()
         val type = typeFrom(row.get("type").stringOrNull())
-        return newAnimeSearchResponse(title, "$mainUrl/anime/sm~$id", type) {
+        return newAnimeSearchResponse(title, "$mainUrl/anime/$source~$id", type) {
             posterUrl = poster
         }
     }
 
-    private fun responseRows(root: JsonObject): List<SearchResponse> {
+    private fun responseRows(root: JsonObject, source: String): List<SearchResponse> {
         val data = root.obj("data") ?: return emptyList()
         return (data.array("animeList") ?: data.array("list") ?: JsonArray())
-            .mapNotNull { item ->
-                if (item.isJsonObject) animeResponse(item.asJsonObject) else null
-            }
-            .distinctBy { it.url }
+            .mapNotNull { item -> if (item.isJsonObject) animeResponse(item.asJsonObject, source) else null }
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -120,7 +119,20 @@ class SakunimeProvider : MainAPI() {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return emptyList()
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
-        return responseRows(api("search?q=$encoded"))
+        // Search all three catalogs. Server 3 can return HTTP 503 while the
+        // English and Indonesian catalogs remain available.
+        val sources = listOf("sm", "en", "id")
+        val results = sources.flatMap { source ->
+            val prefix = when (source) {
+                "en" -> "sanka-en"
+                "id" -> "sanka-id"
+                else -> "sanka-anime"
+            }
+            val response = runCatching { apiAt(prefix, "search?q=$encoded") }.getOrNull()
+                ?: return@flatMap emptyList()
+            responseRows(response, source)
+        }
+        return results.distinctBy { normalizeTitle(it.name) }
     }
 
     // CloudStream calls quickSearch() when hasQuickSearch is enabled.
@@ -222,8 +234,13 @@ class SakunimeProvider : MainAPI() {
             } ?: Qualities.Unknown.value
 
     override suspend fun load(url: String): LoadResponse {
-        val animeId = animeIdFromUrl(url) ?: throw ErrorLoadingException("ID anime Sakunime tidak valid")
-        val root = api("anime/" + URLEncoder.encode(animeId, "UTF-8"))
+        val (source, animeId) = animeSourceAndIdFromUrl(url)
+            ?: throw ErrorLoadingException("ID anime Sakunime tidak valid")
+        val root = when (source) {
+            "en" -> apiAt("sanka-en", "info/" + URLEncoder.encode(animeId, "UTF-8"))
+            "id" -> apiAt("sanka-id", "detail/" + URLEncoder.encode(animeId, "UTF-8"))
+            else -> api("anime/" + URLEncoder.encode(animeId, "UTF-8"))
+        }
         val data = root.obj("data") ?: throw ErrorLoadingException("Detail anime Sakunime kosong")
         val title = data.get("title").stringOrNull()
             ?: data.get("japanese").stringOrNull()
@@ -234,18 +251,22 @@ class SakunimeProvider : MainAPI() {
         val tvType = typeFrom(data.get("type").stringOrNull())
         val alternatives = data.get("synonyms").stringOrNull() ?: data.get("english").stringOrNull()
 
-        val sankaEn = resolveSankaEnAnime(title, data.get("japanese").stringOrNull(), alternatives)
+        val sankaEn = if (source == "en") data else resolveSankaEnAnime(title, data.get("japanese").stringOrNull(), alternatives)
         val enSlug = sankaEn?.get("id").stringOrNull()
             ?.takeIf { it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
-        val enEpisodes = if (enSlug != null) runCatching {
+        val enEpisodes = if (source == "en") {
+            data.array("episodes") ?: JsonArray()
+        } else if (enSlug != null) runCatching {
             apiAt("sanka-en", "info/" + URLEncoder.encode(enSlug, "UTF-8"))
                 .obj("data")?.array("episodes") ?: JsonArray()
         }.getOrDefault(JsonArray()) else JsonArray()
 
-        val sankaId = resolveSankaIdAnime(title, data.get("japanese").stringOrNull(), alternatives)
+        val sankaId = if (source == "id") data else resolveSankaIdAnime(title, data.get("japanese").stringOrNull(), alternatives)
         val idAnimeId = sankaId?.get("id").stringOrNull()
             ?.takeIf { it.matches(Regex("\\d{1,10}")) }
-        val idEpisodes = if (idAnimeId != null) runCatching {
+        val idEpisodes = if (source == "id") {
+            data.array("episodes") ?: JsonArray()
+        } else if (idAnimeId != null) runCatching {
             apiAt("sanka-id", "detail/" + URLEncoder.encode(idAnimeId, "UTF-8"))
                 .obj("data")?.array("episodes") ?: JsonArray()
         }.getOrDefault(JsonArray()) else JsonArray()
