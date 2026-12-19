@@ -74,8 +74,9 @@ class SakunimeProvider : MainAPI() {
         val source = if (parts.size == 2) parts[0] else "sm"
         val id = if (parts.size == 2) parts[1] else segment
         if (source !in setOf("sm", "en", "id")) return null
-        return source to id.takeIf { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }.orEmpty()
-            .takeIf { it.isNotBlank() }?.let { source to it }
+        val validId = id.takeIf { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9-]{1,180}")) }
+            ?: return null
+        return source to validId
     }
 
     private fun animeResponse(row: JsonObject, source: String): SearchResponse? {
