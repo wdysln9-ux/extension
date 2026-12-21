@@ -241,8 +241,7 @@ class BilibiliProvider : MainAPI() {
                         qualityLabel.ifBlank { "${resource.height ?: 0}p" }
                     )
                     callback(newExtractorLink(name, "BiliBili TV", videoUrl, INFER_TYPE) {
-                        referer = "$mainUrl/"
-                        headers = playbackHeaders
+                                headers = playbackHeaders
                         this.quality = quality
                         audioTracks = audioFiles
                     })
@@ -265,7 +264,6 @@ class BilibiliProvider : MainAPI() {
             if (!lower.contains(".m3u8") && !lower.contains(".mp4") && !lower.contains(".mpd")) return@forEach
             if (!seen.add(mediaUrl)) return@forEach
             callback(newExtractorLink(name, "BiliBili TV", mediaUrl, INFER_TYPE) {
-                referer = "$mainUrl/"
                 quality = qualityFrom(mediaUrl)
             })
             found = true
