@@ -88,6 +88,28 @@
         "fileHash": "sha256-77c75df3ee4228fc2a4c70779b2a8d673f4415dd6ff8b83675f6e519e17bf104"
     },
     {
+        "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/AnimePlayProvider.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "AnimePlayProvider",
+        "internalName": "AnimePlayProvider",
+        "authors": [
+            "wdysln9-ux"
+        ],
+        "description": "AnimePlay Indonesia catalog and episode provider with adult categories excluded",
+        "fileSize": 18779,
+        "repositoryUrl": "https://github.com/wdysln9-ux/extension",
+        "language": "id",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=anime-play.id&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-a0837eacf724afa438104c7d7be17ed732a6eaefd615aac34a491742f2fb0a46"
+    },
+    {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/AnimeSailProvider.cs3",
         "status": 1,
         "version": 13,
