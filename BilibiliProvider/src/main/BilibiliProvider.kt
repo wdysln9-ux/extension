@@ -44,6 +44,49 @@ private data class BiliAudioEntry(
     @JsonProperty("codecs") val codecs: String? = null
 )
 
+
+
+private data class BiliEpisodeResponse(
+    @JsonProperty("data") val data: BiliEpisodeData? = null
+)
+
+private data class BiliEpisodeData(
+    @JsonProperty("sections") val sections: List<BiliEpisodeSection>? = null
+)
+
+private data class BiliEpisodeSection(
+    @JsonProperty("episodes") val episodes: List<BiliEpisodeEntry>? = null
+)
+
+private data class BiliEpisodeEntry(
+    @JsonProperty("episode_id") val episodeId: Long? = null,
+    @JsonProperty("title_display") val titleDisplay: String? = null,
+    @JsonProperty("title") val title: String? = null,
+    @JsonProperty("episode_number") val episodeNumber: Int? = null,
+    @JsonProperty("cover") val cover: String? = null
+)
+
+private data class BiliSubtitleResponse(
+    @JsonProperty("data") val data: BiliSubtitleData? = null
+)
+
+private data class BiliSubtitleData(
+    @JsonProperty("subtitles") val subtitles: List<BiliSubtitleEntry>? = null,
+    @JsonProperty("video_subtitle") val videoSubtitle: List<BiliSubtitleEntry>? = null
+)
+
+private data class BiliSubtitleEntry(
+    @JsonProperty("lang") val lang: String? = null,
+    @JsonProperty("lang_key") val langKey: String? = null,
+    @JsonProperty("url") val url: String? = null,
+    @JsonProperty("ass") val ass: BiliSubtitleResource? = null,
+    @JsonProperty("srt") val srt: BiliSubtitleResource? = null
+)
+
+private data class BiliSubtitleResource(
+    @JsonProperty("url") val url: String? = null
+)
+
 class BilibiliProvider : MainAPI() {
     override var mainUrl = "https://www.bilibili.tv"
     override var name = "BiliBili TV"
@@ -142,10 +185,31 @@ class BilibiliProvider : MainAPI() {
             document.selectFirst("meta[property=og:image]")?.attr("content")
                 ?: document.selectFirst("meta[property='og:image']")?.attr("content")
         )
-        // The public play page contains the season navigation as .ep-item links.
-        // Keep the full media/episode IDs; reducing these URLs to the media ID loses
-        // the selected episode and previously resulted in an empty episode list.
-        val episodes = document.select(".ep-item[href]").mapNotNull { item ->
+        // Fetch the complete season episode index. The HTML list is retained as a
+        // fallback because some older/region-specific pages expose only that markup.
+        val seasonId = Regex("/play/(\\d+)").find(playUrl)?.groupValues?.getOrNull(1).orEmpty()
+        val apiEpisodes = if (seasonId.isNotBlank()) runCatching {
+            app.get(
+                "https://api.bilibili.tv/intl/gateway/web/v2/ogv/play/episodes?season_id=$seasonId&platform=web",
+                headers = mapOf("User-Agent" to headers["User-Agent"].orEmpty(), "Referer" to playUrl)
+            ).parsedSafe<BiliEpisodeResponse>()?.data?.sections.orEmpty()
+                .flatMap { it.episodes.orEmpty() }
+                .mapNotNull { item ->
+                    val id = item.episodeId?.takeIf { it > 0 } ?: return@mapNotNull null
+                    val label = item.titleDisplay?.takeIf { it.isNotBlank() }
+                        ?: item.title?.takeIf { it.isNotBlank() }
+                        ?: "Episode"
+                    val number = item.episodeNumber
+                        ?: Regex("(?i)^E(\\d+)").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    newEpisode("$mainUrl/id/play/$seasonId/$id") {
+                        name = label
+                        episode = number
+                        posterUrl = absolute(item.cover)
+                    }
+                }
+        }.getOrDefault(emptyList()) else emptyList()
+
+        val htmlEpisodes = document.select(".ep-item[href], a[href*='/play/$seasonId/']").mapNotNull { item ->
             val episodeUrl = absolute(item.attr("href")) ?: return@mapNotNull null
             if (!episodeUrl.contains("/play/")) return@mapNotNull null
             val label = item.text().trim().ifBlank { "Episode" }
@@ -158,9 +222,10 @@ class BilibiliProvider : MainAPI() {
             }
         }.distinctBy { it.data }
 
-        val episodeList = if (episodes.isNotEmpty()) {
-            episodes
-        } else {
+        val episodes = (apiEpisodes + htmlEpisodes).distinctBy { it.data }
+            .sortedWith(compareBy<Episode> { it.episode ?: Int.MAX_VALUE }.thenBy { it.name.orEmpty() })
+
+        val episodeList = if (episodes.isNotEmpty()) episodes else {
             val currentNumber = Regex("(?i)(?:episode|ep|e)\\s*[-:]?\\s*(\\d+)")
                 .find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
             listOf(newEpisode(playUrl) {
@@ -210,7 +275,7 @@ class BilibiliProvider : MainAPI() {
             } else {
                 "aid=$mediaId"
             }
-            val apiUrl = "https://api.bilibili.tv/intl/gateway/web/playurl?platform=web&$query&s_locale=id_ID"
+            val apiUrl = "https://api.bilibili.tv/intl/gateway/web/playurl?platform=web&$query&qn=64&type=0&device=wap&tf=0&s_locale=id_ID"
             val playbackHeaders = mapOf(
                 "User-Agent" to headers["User-Agent"].orEmpty(),
                 "Referer" to "$mainUrl/"
@@ -246,6 +311,31 @@ class BilibiliProvider : MainAPI() {
                         audioTracks = audioFiles
                     })
                     found = true
+                }
+            }
+        }
+
+        // BiliBili TV subtitle metadata is provided by the public subtitle endpoint.
+        if (episodeId.isNotBlank()) {
+            val subtitleUrl = "https://api.bilibili.tv/intl/gateway/web/v2/subtitle?platform=web&s_locale=id_ID&episode_id=$episodeId"
+            val subtitleData = runCatching {
+                app.get(subtitleUrl, headers = mapOf(
+                    "User-Agent" to headers["User-Agent"].orEmpty(),
+                    "Referer" to referer
+                )).parsedSafe<BiliSubtitleResponse>()?.data
+            }.getOrNull()
+            val subtitleEntries = (subtitleData?.subtitles.orEmpty() + subtitleData?.videoSubtitle.orEmpty())
+                .distinctBy { it.langKey to (it.ass?.url ?: it.srt?.url ?: it.url) }
+            val emittedSubtitles = mutableSetOf<String>()
+            subtitleEntries.forEach { sub ->
+                val subtitleLink = sub.ass?.url ?: sub.srt?.url ?: sub.url ?: return@forEach
+                if (!emittedSubtitles.add(subtitleLink)) return@forEach
+                val lang = sub.lang?.takeIf { it.isNotBlank() }
+                    ?: sub.langKey?.takeIf { it.isNotBlank() }
+                    ?: "Unknown"
+                val extension = subtitleLink.substringBefore("?").substringAfterLast(".", "").lowercase()
+                if (extension in setOf("ass", "srt", "vtt")) {
+                    subtitleCallback(SubtitleFile(lang, subtitleLink))
                 }
             }
         }
