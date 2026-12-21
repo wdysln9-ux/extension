@@ -77,9 +77,14 @@ class BilibiliProvider : MainAPI() {
 
     private fun episodeUrlFrom(url: String): String {
         val clean = cleanPlayUrl(url)
-        val id = Regex("/play/(\\d+)").find(clean)?.groupValues?.getOrNull(1)
-            ?: return clean
-        return "$mainUrl/id/play/$id"
+        val match = Regex("/play/(\\d+)(?:/(\\d+))?").find(clean) ?: return clean
+        val mediaId = match.groupValues[1]
+        val episodeId = match.groupValues.getOrNull(2).orEmpty()
+        return if (episodeId.isNotBlank()) {
+            "$mainUrl/id/play/$mediaId/$episodeId"
+        } else {
+            "$mainUrl/id/play/$mediaId"
+        }
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -98,17 +103,34 @@ class BilibiliProvider : MainAPI() {
             document.selectFirst("meta[property=og:image]")?.attr("content")
                 ?: document.selectFirst("meta[property='og:image']")?.attr("content")
         )
-        val episodeName = document.selectFirst("meta[property=og:title]")?.attr("content")
-            ?.substringAfterLast(" HD")?.trim()?.takeIf { it.isNotBlank() }
-            ?: title
+        // The public play page contains the season navigation as .ep-item links.
+        // Keep the full media/episode IDs; reducing these URLs to the media ID loses
+        // the selected episode and previously resulted in an empty episode list.
+        val episodes = document.select(".ep-item[href]").mapNotNull { item ->
+            val episodeUrl = absolute(item.attr("href")) ?: return@mapNotNull null
+            if (!episodeUrl.contains("/play/")) return@mapNotNull null
+            val label = item.text().trim().ifBlank { "Episode" }
+            val number = Regex("(?i)(?:episode|ep|e)\\s*[-:]?\\s*(\\d+)")
+                .find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("\\d+").find(label)?.value?.toIntOrNull()
+            newEpisode(episodeUrl) {
+                name = label
+                episode = number
+            }
+        }.distinctBy { it.data }
 
-        val episode = newEpisode(playUrl) {
-            name = episodeName
-            episode = Regex("(?i)(?:episode|ep|e)\\s*[-:]?\\s*(\\d+)")
+        val episodeList = if (episodes.isNotEmpty()) {
+            episodes
+        } else {
+            val currentNumber = Regex("(?i)(?:episode|ep|e)\\s*[-:]?\\s*(\\d+)")
                 .find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            listOf(newEpisode(playUrl) {
+                name = document.selectFirst(".ep-item--active")?.text()?.trim() ?: title
+                episode = currentNumber
+            })
         }
 
-        return newTvSeriesLoadResponse(title, playUrl, TvType.Anime, listOf(episode)) {
+        return newTvSeriesLoadResponse(title, playUrl, TvType.Anime, episodeList) {
             posterUrl = poster
             this.plot = description
         }
