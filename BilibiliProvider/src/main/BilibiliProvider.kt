@@ -3,7 +3,46 @@ package com.wdysln9ux.bilibili
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
+import com.fasterxml.jackson.annotation.JsonProperty
 import java.net.URLEncoder
+
+private data class BiliPlaybackResponse(
+    @JsonProperty("code") val code: Int? = null,
+    @JsonProperty("message") val message: String? = null,
+    @JsonProperty("data") val data: BiliPlaybackData? = null
+)
+
+private data class BiliPlaybackData(
+    @JsonProperty("playurl") val playurl: BiliPlayUrl? = null
+)
+
+private data class BiliPlayUrl(
+    @JsonProperty("video") val video: List<BiliVideoEntry>? = null,
+    @JsonProperty("audio_resource") val audioResource: List<BiliAudioEntry>? = null
+)
+
+private data class BiliVideoEntry(
+    @JsonProperty("video_resource") val videoResource: BiliVideoResource? = null,
+    @JsonProperty("stream_info") val streamInfo: BiliStreamInfo? = null
+)
+
+private data class BiliVideoResource(
+    @JsonProperty("url") val url: String? = null,
+    @JsonProperty("width") val width: Int? = null,
+    @JsonProperty("height") val height: Int? = null,
+    @JsonProperty("bandwidth") val bandwidth: Long? = null,
+    @JsonProperty("codecs") val codecs: String? = null
+)
+
+private data class BiliStreamInfo(
+    @JsonProperty("desc_words") val description: String? = null
+)
+
+private data class BiliAudioEntry(
+    @JsonProperty("url") val url: String? = null,
+    @JsonProperty("bandwidth") val bandwidth: Long? = null,
+    @JsonProperty("codecs") val codecs: String? = null
+)
 
 class BilibiliProvider : MainAPI() {
     override var mainUrl = "https://www.bilibili.tv"
@@ -156,11 +195,66 @@ class BilibiliProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val page = app.get(data, headers = headers).document
         var found = false
         val seen = mutableSetOf<String>()
+        val referer = episodeUrlFrom(data)
+        val idMatch = Regex("/play/(\\d+)(?:/(\\d+))?").find(referer)
+        val mediaId = idMatch?.groupValues?.getOrNull(1).orEmpty()
+        val episodeId = idMatch?.groupValues?.getOrNull(2).orEmpty()
 
-        // Use only media URLs exposed directly in the public HTML. No DRM or private API bypass.
+        // BiliBili TV exposes separate public video and audio resources through its web
+        // playback endpoint. CloudStream supports attaching audio-only tracks to a video link.
+        if (episodeId.isNotBlank() || mediaId.isNotBlank()) {
+            val query = if (episodeId.isNotBlank()) {
+                "ep_id=$episodeId"
+            } else {
+                "aid=$mediaId"
+            }
+            val apiUrl = "https://api.bilibili.tv/intl/gateway/web/playurl?platform=web&$query&s_locale=id_ID"
+            val playbackHeaders = mapOf(
+                "User-Agent" to headers["User-Agent"].orEmpty(),
+                "Referer" to "$mainUrl/"
+            )
+            val playback = runCatching {
+                app.get(apiUrl, headers = playbackHeaders).parsedSafe<BiliPlaybackResponse>()
+            }.getOrNull()
+
+            val playurl = playback?.data?.playurl
+            val audioFiles = playurl?.audioResource.orEmpty().mapNotNull { audio ->
+                val audioUrl = audio.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    ?: return@mapNotNull null
+                newAudioFile(audioUrl) {
+                    this.headers = playbackHeaders
+                }
+            }
+
+            if (playback?.code == 0 && audioFiles.isNotEmpty()) {
+                playurl?.video.orEmpty().forEach { entry ->
+                    val resource = entry.videoResource ?: return@forEach
+                    val videoUrl = resource.url?.takeIf {
+                        it.startsWith("https://") || it.startsWith("http://")
+                    } ?: return@forEach
+                    if (!seen.add(videoUrl)) return@forEach
+
+                    val qualityLabel = entry.streamInfo?.description.orEmpty()
+                    val quality = qualityFrom(
+                        qualityLabel.ifBlank { "${resource.height ?: 0}p" }
+                    )
+                    callback(newExtractorLink(name, "BiliBili TV", videoUrl, INFER_TYPE) {
+                        referer = "$mainUrl/"
+                        headers = playbackHeaders
+                        this.quality = quality
+                        audioTracks = audioFiles
+                    })
+                    found = true
+                }
+            }
+        }
+
+        val page = app.get(data, headers = headers).document
+
+        // Keep the direct-public-HTML fallback for episodes where BiliBili exposes
+        // a single muxed media URL. Protected or login-only streams are not bypassed.
         page.select("video[src], video source[src], source[src], a[href]").forEach { element ->
             val raw = when (element.tagName()) {
                 "a" -> element.attr("href")
