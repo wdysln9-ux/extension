@@ -207,7 +207,7 @@
             "wdysln9-ux"
         ],
         "description": "BiliBili TV official anime catalog and public episode pages",
-        "fileSize": 14134,
+        "fileSize": 15234,
         "repositoryUrl": "https://github.com/wdysln9-ux/extension",
         "language": "id",
         "tvTypes": [
@@ -217,7 +217,7 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=bilibili.tv&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-9e100063849182f6a7216af67c12a7db7bbc15ad62c3b07e8e994f7d293c9080"
+        "fileHash": "sha256-ec869e955710c0eed52fdf1f75a0815b28f59cb02e3955e78de5689ac6c9109e"
     },
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/DonghubProvider.cs3",
