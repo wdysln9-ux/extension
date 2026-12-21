@@ -200,7 +200,7 @@
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/BilibiliProvider.cs3",
         "status": 1,
-        "version": 1,
+        "version": 2,
         "name": "BilibiliProvider",
         "internalName": "BilibiliProvider",
         "authors": [
@@ -217,7 +217,7 @@
         ],
         "iconUrl": "https://www.google.com/s2/favicons?domain=bilibili.tv&sz=%size%",
         "apiVersion": 1,
-        "fileHash": "sha256-4697135f44181c32a5f55d4a47d9f86f6dda36f7eee4b82b4145131067aead19"
+        "fileHash": "sha256-d96818f1f1b27f7ecbc6ef437b636160c514faf1d7bc0396da0d85de435ac998"
     },
     {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/DonghubProvider.cs3",
