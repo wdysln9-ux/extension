@@ -1,4 +1,4 @@
-version = 2
+version = 3
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     source("src/main")
