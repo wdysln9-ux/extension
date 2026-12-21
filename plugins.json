@@ -198,6 +198,28 @@
         "fileHash": "sha256-748f82bfca31e8f0e82676725141778e0680bc0215bdb99ac0cb56d6c463dfb5"
     },
     {
+        "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/BilibiliProvider.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "BilibiliProvider",
+        "internalName": "BilibiliProvider",
+        "authors": [
+            "wdysln9-ux"
+        ],
+        "description": "BiliBili TV official anime catalog and public episode pages",
+        "fileSize": 14134,
+        "repositoryUrl": "https://github.com/wdysln9-ux/extension",
+        "language": "id",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=bilibili.tv&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-9e100063849182f6a7216af67c12a7db7bbc15ad62c3b07e8e994f7d293c9080"
+    },
+    {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/DonghubProvider.cs3",
         "status": 1,
         "version": 3,
