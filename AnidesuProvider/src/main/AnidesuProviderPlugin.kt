@@ -1,8 +1,8 @@
 package com.wdysln9ux.anidesu
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
+import android.text.InputType
+import android.widget.EditText
 import android.app.AlertDialog
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
@@ -13,27 +13,38 @@ class AnidesuProviderPlugin : Plugin() {
         registerMainAPI(AnidesuProvider())
 
         openSettings = { settingsContext ->
+            val preferences = settingsContext.getSharedPreferences(
+                "anidesu_auth",
+                Context.MODE_PRIVATE
+            )
+
+            val tokenInput = EditText(settingsContext).apply {
+                hint = "Masukkan Access Token"
+                inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_VARIATION_PASSWORD
+                singleLine = true
+                setText(preferences.getString("access_token", "") ?: "")
+            }
+
             AlertDialog.Builder(settingsContext)
-                .setTitle("Anidesu")
+                .setTitle("Token Anidesu")
                 .setMessage(
-                    "Login Anidesu menggunakan akun Google melalui browser eksternal. " +
-                        "Setelah login, kembali ke CloudStream. Status login belum dapat " +
-                        "diverifikasi sampai Anidesu menyediakan mekanisme pengembalian sesi " +
-                        "yang didukung untuk aplikasi pihak ketiga."
+                    "Masukkan token akunmu. Token disimpan secara lokal di perangkat ini. " +
+                        "Jangan bagikan token kepada siapa pun."
                 )
-                .setPositiveButton("Buka Chrome") { _, _ ->
-                    val loginUri = Uri.parse("https://play.anidesu.id/login")
-                    val chromeIntent = Intent(Intent.ACTION_VIEW, loginUri)
-                        .setPackage("com.android.chrome")
-                    try {
-                        settingsContext.startActivity(chromeIntent)
-                    } catch (_: Exception) {
-                        settingsContext.startActivity(
-                            Intent(Intent.ACTION_VIEW, loginUri)
-                        )
+                .setView(tokenInput)
+                .setPositiveButton("Simpan") { _, _ ->
+                    val token = tokenInput.text.toString().trim()
+                    if (token.isNotEmpty()) {
+                        preferences.edit().putString("access_token", token).apply()
+                    } else {
+                        preferences.edit().remove("access_token").apply()
                     }
                 }
-                .setNegativeButton("Tutup", null)
+                .setNeutralButton("Hapus Token") { _, _ ->
+                    preferences.edit().remove("access_token").apply()
+                }
+                .setNegativeButton("Batal", null)
                 .show()
         }
     }
