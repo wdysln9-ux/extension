@@ -44,6 +44,28 @@
         "fileHash": "sha256-89becc626d7ad2bcdcbd03fec164cd5389e28da08931a5faa7172bfaf725eaf9"
     },
     {
+        "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/AnidesuProvider.cs3",
+        "status": 1,
+        "version": 1,
+        "name": "AnidesuProvider",
+        "internalName": "AnidesuProvider",
+        "authors": [
+            "wdysln9-ux"
+        ],
+        "description": "Anidesu provider with external Google login launcher",
+        "fileSize": 3452,
+        "repositoryUrl": "https://github.com/wdysln9-ux/extension",
+        "language": "id",
+        "tvTypes": [
+            "Anime",
+            "AnimeMovie",
+            "OVA"
+        ],
+        "iconUrl": "https://www.google.com/s2/favicons?domain=anidesu.id&sz=%size%",
+        "apiVersion": 1,
+        "fileHash": "sha256-45063f6338742a6afae26233b7a434132e28164ca2e8ae085c265c9d5c4c91a8"
+    },
+    {
         "url": "https://raw.githubusercontent.com/wdysln9-ux/extension/builds/AnimasuProvider.cs3",
         "status": 1,
         "version": 2,
